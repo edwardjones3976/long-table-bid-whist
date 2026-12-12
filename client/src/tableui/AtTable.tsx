@@ -1229,7 +1229,8 @@ export function AtTable({ spot, actions }: { spot: TableSpot; actions: TableActi
           // Beyond the kitty, where nothing in front of it covers the words.
           <Label lines={[`Kitty: ${tableCards.kittyCount} cards`]} box={[0.3 * uiScale, 0.045 * uiScale]} position={[0, TABLE_HEIGHT + 0.03, -reach - 0.1]} rotation={[TOKEN_LEAN, 0, 0]} />
         )}
-        {result && (
+        {/* Desktop uses the scrollable panel. In XR the result stays at the table. */}
+        {result && xrActive && (
           <Label
             lines={["GAME OVER", ...wrap(result.headline, 40), ...result.lines.flatMap((line) => wrap(line, 56))]}
             box={[1.1 * uiScale, 0.5 * uiScale]}

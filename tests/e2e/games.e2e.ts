@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { GameId, TableId } from "../../shared/protocol";
-import { closeAll, enter, handShown, playToResults, problems, seatAndStart } from "./helpers";
+import { closeAll, enter, handShown, openMenu, playToResults, problems, seatAndStart } from "./helpers";
 
 const SCREENS = "client/.e2e-screens";
 
@@ -56,12 +56,34 @@ for (const { game, tableId, label, dealt, rules } of GAMES) {
     await expect(hostHand).toHaveCount(0);
     for (const page of players) await expect(page.getByTestId("results")).toBeVisible();
     await expect(sixth.getByTestId(`table-${tableId}`)).toHaveText(`${label} (Results)`);
-    await players[0].getByTestId("results").scrollIntoViewIfNeeded();
+    // The winner must be visible without the test scrolling back from the final action.
+    await expect(players[0].getByTestId("results")).toBeInViewport({ ratio: 1 });
     await players[0].screenshot({ path: `${SCREENS}/${game}-results.png` });
+    if (game === "bid-whist") {
+      // Resume in the ordinary 3D view, with the optional panel off and large text.
+      const player = players[0];
+      await openMenu(player);
+      await player.getByTestId("settings-toggle").click();
+      await player.getByLabel("Text table panel").uncheck();
+      await player.getByLabel("Text and button size").press("End");
+      await expect(player.getByLabel("Text and button size")).toHaveValue("1.6");
+      await player.setViewportSize({ width: 820, height: 600 });
+      await player.goto("/?e2e=1");
+      await player.waitForFunction(() => {
+        const { seated, playerPose } = window.__mansion.local.getState();
+        return seated && playerPose?.x === seated.x && playerPose.z === seated.z;
+      });
+      await expect(player.getByTestId("results")).toBeInViewport({ ratio: 1 });
+      await expect(player.getByTestId("results")).toContainText("won the game");
+      await expect(player.getByTestId("leave")).toBeInViewport({ ratio: 1 });
+      await expect(player.locator(".scene-failed")).toHaveCount(0);
+      await player.screenshot({ path: `${SCREENS}/bid-whist-results-large.png` });
+    }
     // Only the manager (the host) may clear the finished game.
     await expect(players[0].getByTestId("reset")).toHaveCount(0);
     await host.getByTestId("reset").click();
     await expect(sixth.getByTestId(`table-${tableId}`)).toHaveText(`${label} (In lobby)`);
+    if (game === "bid-whist") await expect(players[0].getByTestId("table-panel")).toHaveCount(0);
 
     await closeAll([...players, host, sixth]);
     expect(problems).toEqual([]);
