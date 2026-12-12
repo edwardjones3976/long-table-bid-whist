@@ -189,7 +189,7 @@ function suitOf(card: Card, contract: Contract): Suit | "joker" {
 }
 
 /** In no-trump a joker has no suit, so the first non-joker sets the led suit. */
-function ledSuit(trick: readonly Play[], contract: Contract): Suit | null {
+export function ledSuit(trick: readonly Play[], contract: Contract): Suit | null {
   for (const play of trick) {
     const suit = suitOf(play.card, contract);
     if (suit !== "joker") return suit;
@@ -206,9 +206,10 @@ export function legalCards(state: State, seat: Seat): Card[] {
   return following.length ? following : [...hand];
 }
 
-function strength(card: Card, contract: Contract, led: Suit | null): number {
+/** Without a led suit, compare cards for a lead or discard. Trump still outranks plain suits. */
+export function cardStrength(card: Card, contract: Contract, led: Suit | null = null): number {
   const suit = suitOf(card, contract);
-  if (suit === "joker" || (suit !== led && suit !== contract.trump)) return -1;
+  if (suit === "joker" || (led !== null && suit !== led && suit !== contract.trump)) return -1;
   // Low: ace is best, then 2 up through king as the weakest.
   const low = contract.direction === "low" && card.suit !== "joker";
   const rank = low ? (card.rank === 14 ? 14 : 15 - card.rank) : card.rank;
@@ -218,7 +219,7 @@ function strength(card: Card, contract: Contract, led: Suit | null): number {
 export function trickWinner(plays: readonly Play[], contract: Contract): Seat {
   const led = ledSuit(plays, contract);
   return plays.reduce((best, play) =>
-    strength(play.card, contract, led) > strength(best.card, contract, led) ? play : best,
+    cardStrength(play.card, contract, led) > cardStrength(best.card, contract, led) ? play : best,
   ).seat;
 }
 
@@ -276,11 +277,18 @@ function discard(state: State, seat: Seat, cardIds: string[]): void {
   state.phase = "play";
 }
 
+/** After the discard, the declaring side owns one book before the first trick. */
+function booksWon(state: State): [number, number] {
+  const books: [number, number] = [...state.tricksWon];
+  books[teamOf(state.contract!.seat)] += 1;
+  return books;
+}
+
 function score(state: State): void {
   const contract = state.contract!;
   const { overtricks, noTrumpDouble } = state.options;
   const team = teamOf(contract.seat);
-  const books = state.tricksWon[team] + 1;
+  const books = booksWon(state)[team];
   const made = books >= 6 + contract.level;
   const factor = contract.noTrump && noTrumpDouble ? 2 : 1;
   const delta = (made ? (overtricks ? books - 6 : contract.level) : -contract.level) * factor;
@@ -332,6 +340,7 @@ export function apply(input: State, seat: Seat, action: Action): State {
  * kitty only as cards in their own hand.
  */
 export function viewFor(state: State, seat: Seat | null) {
+  const finished = state.phase === "hand-over" || state.phase === "game-over";
   return structuredClone({
     options: state.options,
     handNumber: state.handNumber,
@@ -343,6 +352,7 @@ export function viewFor(state: State, seat: Seat | null) {
     trick: state.trick,
     lastTrick: state.lastTrick,
     tricksWon: state.tricksWon,
+    booksWon: state.phase === "play" || finished ? booksWon(state) : null,
     scores: state.scores,
     result: state.result,
     winner: state.winner,
@@ -351,7 +361,7 @@ export function viewFor(state: State, seat: Seat | null) {
     hand: seat === null ? null : state.hands[seat],
     // Derived from the viewer's own hand and public state only.
     legal:
-      seat === null || seat !== state.turn
+      finished || seat === null || seat !== state.turn
         ? null
         : {
             bids: legalBids(state),

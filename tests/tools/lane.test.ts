@@ -446,6 +446,41 @@ describe.concurrent("npm run lane", { timeout: 60_000 }, () => {
     expect(existsSync(join(repo, ".git", "lane.lock"))).toBe(false);
   });
 
+  it("leaves a replacement owner alone when a delayed process check reports the old owner gone", async () => {
+    const repo = makeRepo();
+    const lock = join(repo, ".git", "lane.lock");
+    writeFileSync(lock, "2147483644");
+    // Reproduce the handoff during the process probe, without relying on scheduling.
+    // Stop at the next live-owner probe instead of waiting out the 30-second lock timeout.
+    const probe = join(repo, "handoff.cjs");
+    writeFileSync(probe, [
+      "const kill = process.kill;",
+      "process.kill = (pid, signal) => {",
+      "  if (signal === 0 && pid === 2147483644) {",
+      "    require('node:fs').writeFileSync('.git/lane.lock', String(process.ppid));",
+      "    throw Object.assign(new Error('old owner exited'), { code: 'ESRCH' });",
+      "  }",
+      "  if (signal === 0 && pid === process.ppid) process.exit(23);",
+      "  return kill(pid, signal);",
+      "};",
+    ].join("\n"));
+    const result = await start(process.execPath, ["--require", probe, TOOL, "claim", "--area", "docs"], repo);
+    expect(result.code, result.out).toBe(23);
+    expect(readFileSync(lock, "utf8")).toBe(String(process.pid));
+    expect(existsSync(join(repo, ".lane.json"))).toBe(false);
+  });
+
+  it("recovers after an interrupted stale lock cleanup", async () => {
+    const repo = makeRepo();
+    const lock = join(repo, ".git", "lane.lock");
+    writeFileSync(lock, "2147483644");
+    writeFileSync(lock + ".recover", "2147483644");
+    const made = await lane(repo, "claim", "--area", "docs");
+    expect(made.code, made.out).toBe(0);
+    expect(factsIn(repo).areas).toEqual(["docs"]);
+    expect(readdirSync(join(repo, ".git")).filter((name) => name.startsWith("lane.lock"))).toEqual([]);
+  });
+
   it("prints a one-line usage for an unknown command", async () => {
     const [unknown, none] = await Promise.all([lane(root, "frobnicate"), lane(root)]);
     for (const result of [unknown, none]) {

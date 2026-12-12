@@ -283,8 +283,7 @@ function ignoreFacts(gitFolder) {
   appendFileSync(exclude, `${text && !text.endsWith("\n") ? "\n" : ""}/${FACTS_FILE}\n`);
 }
 
-function takeLock(file) {
-  const started = Date.now();
+function takeLock(file, started = Date.now()) {
   let deniedSince = 0;
   for (;;) {
     try {
@@ -296,28 +295,44 @@ function takeLock(file) {
       if (!held && !["EPERM", "EACCES", "EBUSY", "EROFS"].includes(error.code)) throw error;
       // That moment is timed from its own start, not from when the wait began.
       deniedSince = held ? 0 : deniedSince || Date.now();
-      // shortcut: two commands that both find a dead holder at the same instant could both get in; that needs a crash and a tie.
-      if (held && holderIsGone(file)) rmSync(file, { force: true });
-      else if (Date.now() - (held ? started : deniedSince) > (held ? LOCK_WAIT_MS : 2000)) {
+      if (Date.now() - (held ? started : deniedSince) > (held ? LOCK_WAIT_MS : 2000)) {
         stop(
           held
             ? `Another lane command still holds ${show(file)}. Wait for it and try again. If nothing is running, the workspace owner can remove that file.`
             : `Cannot write ${show(file)}. This session may not be allowed to change the workspace: ask the workspace owner to run the command.`,
         );
+      }
+      const owner = held ? lockOwner(file) : null;
+      if (owner !== null && holderIsGone(owner)) {
+        // The old owner can release and exit during the probe. Serialize cleaners, then
+        // check the owner again so a late waiter never unlinks a replacement's lock.
+        // If a cleaner itself crashed, recover its lock within the original time budget.
+        const recovery = file + ".recover";
+        takeLock(recovery, started);
+        try {
+          // A PID may have been reused while we waited for another cleaner.
+          if (lockOwner(file) === owner && holderIsGone(owner) && lockOwner(file) === owner) {
+            rmSync(file, { force: true });
+          }
+        } finally {
+          rmSync(recovery, { force: true });
+        }
       } else sleep(50);
     }
   }
 }
 
-/** True when the process that wrote the lock is no longer running, as after a crash. */
-function holderIsGone(file) {
-  let pid = NaN;
+function lockOwner(file) {
   try {
-    pid = Number(readFileSync(file, "utf8"));
+    const pid = Number(readFileSync(file, "utf8"));
+    return Number.isInteger(pid) && pid > 0 ? pid : null;
   } catch {
-    return false; // just released
+    return null; // just released or unreadable
   }
-  if (!Number.isInteger(pid) || pid <= 0) return false;
+}
+
+/** Only a missing process is evidence that we may recover the lock. */
+function holderIsGone(pid) {
   try {
     process.kill(pid, 0);
     return false;

@@ -104,6 +104,7 @@ function Mansion() {
   const theme = useLocal((state) => state.theme);
   const uiScale = useLocal((state) => state.comfort.uiScale);
   const textPanel = useLocal((state) => state.comfort.textPanel);
+  const gameOver = useStore((state) => state.table?.view?.phase === "game-over");
   const [failed, setFailed] = useState(false);
   const [pad, setPad] = useState(false);
   useEffect(() => {
@@ -119,7 +120,8 @@ function Mansion() {
   }, []);
   // The text panel is opt-in: the table itself is the interface. Without a 3D view it is the only one, and the
   // gamepad bumpers step through its controls, so it shows while a gamepad is connected.
-  const panel = failed || textPanel || pad || new URLSearchParams(location.search).get("panel") === "1";
+  // The desktop results are scrollable at any camera angle. Reset restores the player's panel preference.
+  const panel = gameOver || failed || textPanel || pad || new URLSearchParams(location.search).get("panel") === "1";
   return (
     <div className="mansion" data-theme={theme} style={{ fontSize: `${uiScale * 100}%` }}>
       <SceneBoundary onFailed={() => setFailed(true)}>

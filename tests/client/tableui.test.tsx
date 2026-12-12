@@ -317,14 +317,28 @@ describe("table panel", () => {
     expect(sentActions().at(-1)).toEqual({ type: "next-hand" });
     expect(world.state.handNumber).toBe(2);
 
+    const panel = screen.getByTestId("table-panel");
+    panel.scrollTop = 400; // The player scrolled to the actions for their last move.
     for (let hands = 0; hands < 200 && world.state.phase !== "game-over"; hands += 1) {
       world.bots(true);
       if (world.state.phase === "hand-over") world.nextHand();
     }
     await serve(world);
     const results = screen.getByTestId("results");
+    expect(panel.scrollTop).toBe(0);
+    expect(results.closest("[aria-live]")).toBe(screen.getByTestId("table-status"));
     expect(results.textContent).toMatch(/Game over.*won the game\./);
+    expect(panel.textContent?.match(/won the game\./g)).toHaveLength(1);
     expect(statusText()).toContain("Score (play to");
+    expect(within(results).getByTestId("reset")).toBeTruthy();
+    expect(within(results).getByTestId("leave")).toBeTruthy();
+    panel.scrollTop = 80;
+    await serve(world);
+    expect(panel.scrollTop).toBe(80); // Later room snapshots leave the reader's place alone.
+    act(() => local.set({ xrActive: true }));
+    expect(screen.queryByTestId("results")).toBeNull();
+    act(() => local.set({ xrActive: false }));
+    expect(screen.getByTestId("results").textContent).toMatch(/won the game\./);
     expect(screen.getByTestId("leave")).toBeTruthy();
     // Leave and New game ignore a press that comes within half a second of pressing another button (double-press guard).
     await new Promise((resolve) => setTimeout(resolve, 550));

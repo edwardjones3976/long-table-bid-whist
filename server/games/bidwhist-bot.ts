@@ -1,10 +1,10 @@
 /**
  * A simple, legal Bid Whist bot. It is handed only its own seat's view, so it
  * cannot use anything a human in that seat could not see.
- * shortcut: plays by rank alone with no card counting; upgrade when bot quality matters.
+ * It considers the current trick, without counting cards or looking ahead.
  */
 import { SUITS, type Card, type Suit } from "../../shared/cards";
-import type { Action, View } from "./bidwhist";
+import { cardStrength, ledSuit, trickWinner, type Action, type View } from "./bidwhist";
 
 function longestSuit(hand: readonly Card[]): Suit {
   const count = (suit: Suit) => hand.filter((card) => card.suit === suit).length;
@@ -25,13 +25,20 @@ export function chooseAction(view: View): Action {
   if (view.phase === "declare") {
     return view.contract?.noTrump ? { type: "declare", direction: "high" } : { type: "declare", trump: longestSuit(hand) };
   }
+  const contract = view.contract!;
+  const weakestFirst = (a: Card, b: Card) => cardStrength(a, contract) - cardStrength(b, contract);
   if (view.phase === "kitty") {
-    // Keep jokers and trump; throw the lowest of the rest.
-    const keep = (card: Card) => (card.suit === "joker" ? 2 : card.suit === view.contract?.trump ? 1 : 0);
-    const ordered = [...hand].sort((a, b) => keep(a) - keep(b) || a.rank - b.rank);
+    const ordered = [...hand].sort(weakestFirst);
     return { type: "discard", cardIds: ordered.slice(0, 6).map((card) => card.id) };
   }
-  const options = hand.filter((card) => legal.cardIds.includes(card.id)).sort((a, b) => a.rank - b.rank);
-  const pick = view.trick.length === 0 ? options[options.length - 1] : options[0];
-  return { type: "play", cardId: pick.id };
+
+  const options = hand.filter((card) => legal.cardIds.includes(card.id)).sort(weakestFirst);
+  const { trick, turn } = view;
+  // A no-trump trick led only by jokers still needs its first suited card.
+  if (ledSuit(trick, contract) === null) return { type: "play", cardId: options.at(-1)!.id };
+
+  // Save winners when our partner is ahead. Otherwise spend only what it takes to win.
+  if (trickWinner(trick, contract) === (turn + 2) % 4) return { type: "play", cardId: options[0].id };
+  const winner = options.find((card) => trickWinner([...trick, { seat: turn, card }], contract) === turn);
+  return { type: "play", cardId: (winner ?? options[0]).id };
 }

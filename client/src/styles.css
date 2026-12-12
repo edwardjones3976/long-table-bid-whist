@@ -243,6 +243,43 @@ small {
   padding-left: 1.4rem;
 }
 
+/* Game results replace the overhead board on desktop. Keep long player names inside the panel. */
+.match-results {
+  width: min(23rem, max(30vw, 16em), calc(100% - 1rem));
+  overflow-wrap: anywhere;
+  background: var(--bg);
+}
+
+.match-results h2 {
+  font-size: 1em;
+  color: var(--muted);
+}
+
+.winner {
+  margin: 0.7em 0;
+  padding: 0.75em 0;
+  border-block: 1px solid var(--line);
+}
+
+.winner h3 {
+  margin: 0 0 0.25em;
+  font-size: 0.82em;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.winner strong {
+  display: block;
+  margin-bottom: 0.6em;
+  font-size: 1.4em;
+  line-height: 1.2;
+}
+
+.match-results li::marker {
+  color: var(--accent);
+}
+
 /* A card that cannot be picked right now is still a card you hold: no strike-through. */
 .card:disabled {
   text-decoration: none;
