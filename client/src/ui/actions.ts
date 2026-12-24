@@ -200,7 +200,7 @@ function playButton(ctx: Context, legalIds: readonly string[]): TableButton {
 }
 
 function bidWhist(view: BidWhistView, ctx: Context): Play {
-  const { contract, result, legal } = view;
+  const { contract, result, legal, booksWon } = view;
   const lines: string[] = [`Hand ${view.handNumber}. ${ctx.names[view.dealer]} dealt.`];
   const buttons: TableButton[] = [];
   let selectable: string[] = [];
@@ -215,18 +215,20 @@ function bidWhist(view: BidWhistView, ctx: Context): Play {
         ? `no trump, ${contract.direction} cards win`
         : "no trump, high or low still to be named"
       : `${contract.direction === "low" ? "low" : "high"} cards win, ${contract.trump ? `trump is ${SUIT_NAMES[contract.trump]}` : "trump still to be named"}`;
-    lines.push(`${ctx.names[contract.seat]} won the bid at ${contract.level}: ${how}. The bid needs ${6 + contract.level} books; the kitty counts as one.`);
+    const kitty = booksWon ? "" : " The kitty counts as one book.";
+    lines.push(`${ctx.names[contract.seat]} won the bid at ${contract.level} (${how}). The bid needs ${6 + contract.level} books.${kitty}`);
   }
-  if (view.phase === "play" || view.phase === "hand-over" || view.phase === "game-over") {
-    lines.push(`Books this hand: ${ctx.team(0)} ${view.tricksWon[0]}, ${ctx.team(1)} ${view.tricksWon[1]}.`);
+  if (booksWon) {
+    for (const team of TEAMS) {
+      const kitty = booksWon[team] > view.tricksWon[team] ? ", including the kitty" : "";
+      lines.push(`${ctx.team(team)} have ${plural(booksWon[team], "book")}${kitty}.`);
+    }
   }
   if (result) {
-    lines.push(
-      `${ctx.team(result.team)} bid ${result.level} and took ${plural(result.books, "book")} with the kitty: ` +
-        `${result.made ? "they made it" : "they were set"}, ${signed(result.delta)} points.`,
-    );
+    const outcome = result.made ? "made" : "were set on";
+    lines.push(`${ctx.team(result.team)} ${outcome} their bid of ${result.level} (${signed(result.delta)} points).`);
   }
-  lines.push(`Score (first to 7 wins, minus 7 loses): ${ctx.team(0)} ${view.scores[0]}, ${ctx.team(1)} ${view.scores[1]}.`);
+  lines.push(`Score (7 to win, −7 to lose) — ${ctx.team(0)} have ${view.scores[0]}. ${ctx.team(1)} have ${view.scores[1]}.`);
   if (view.winner !== null) lines.push(`${ctx.team(view.winner)} won the game.`);
 
   if (legal) {

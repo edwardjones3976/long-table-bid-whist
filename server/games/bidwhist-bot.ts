@@ -4,7 +4,7 @@
  * shortcut: only ever bids high and does not remember played cards; upgrade when bot quality matters.
  */
 import { SUITS, type Card, type Suit } from "../../shared/cards";
-import { ledSuit, strength as cardStrength, trickWinner, type Action, type Contract, type View } from "./bidwhist";
+import { cardStrength, ledSuit, trickWinner, type Action, type Contract, type View } from "./bidwhist";
 
 function longestSuit(hand: readonly Card[]): Suit {
   const count = (suit: Suit) => hand.filter((card) => card.suit === suit).length;
@@ -41,7 +41,9 @@ function chooseDiscards(hand: readonly Card[], contract: Contract): Card[] {
 function choosePlay(view: View, options: readonly Card[]): Card {
   const contract = view.contract!;
   const rank = (card: Card) => rankIn(card, contract);
-  if (view.trick.length === 0) {
+  const led = ledSuit(view.trick, contract);
+  // Leading. A no-trump joker never wins, so after one the first suited card is still the real lead.
+  if (led === null) {
     const suited = contract.noTrump ? options.filter((card) => card.suit !== "joker") : options;
     const pool = suited.length ? suited : options;
     const sideAce = pool.find((card) => rank(card) === 14 && card.suit !== contract.trump);
@@ -50,9 +52,7 @@ function choosePlay(view: View, options: readonly Card[]): Card {
     if (trumps.length >= 4) return cheapest(trumps, (card) => -cardStrength(card, contract, contract.trump))[0];
     return cheapest(pool, (card) => -rank(card))[0];
   }
-  const led = ledSuit(view.trick, contract);
-  // After a joker lead in no-trump there is no led suit yet, so any suited card would take the book.
-  const power = (card: Card) => cardStrength(card, contract, led ?? (card.suit === "joker" ? null : card.suit));
+  const power = (card: Card) => cardStrength(card, contract, led);
   const winner = trickWinner(view.trick, contract);
   const best = power(view.trick.find((play) => play.seat === winner)!.card);
   const winners = winner % 2 === view.turn % 2 ? [] : options.filter((card) => power(card) > best);

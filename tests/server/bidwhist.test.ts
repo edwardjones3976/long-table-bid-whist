@@ -250,11 +250,35 @@ describe("scoring", () => {
     expect(done).toMatchObject({ phase: "hand-over", winner: null, scores: [4, 0] });
     const again = nextHand(done, deck());
     expect(again).toMatchObject({ dealer: 1, turn: 2, handNumber: 2, phase: "auction", scores: [4, 0] });
+    expect(viewFor(again, 2).legal?.bids).toEqual(legalBids(again));
     expect(() => nextHand(again, deck())).toThrow(RuleError);
   });
 });
 
 describe("views", () => {
+  it("credits the kitty after discarding and clears the book count on the next deal", () => {
+    const bidding = newMatch(deck());
+    const declaring = run(bidding, bid(4, "high"), pass, pass, pass);
+    const kitty = run(declaring, { type: "declare", trump: "clubs" });
+    for (const state of [bidding, declaring, kitty]) expect(viewFor(state, null).booksWon).toBeNull();
+    const playing = run(kitty, { type: "discard", cardIds: kitty.hands[1].slice(0, 6).map((c) => c.id) });
+    for (const seat of [0, 1, 2, 3, null] as const) {
+      expect(viewFor(playing, seat)).toMatchObject({ booksWon: [0, 1], tricksWon: [0, 0], scores: [0, 0] });
+    }
+    const done = lastTrick({ tricksWon: [9, 2] }, {}, 1);
+    expect(viewFor(nextHand(done, deck()), null).booksWon).toBeNull();
+  });
+
+  it("keeps the final book totals but offers nobody a turn once the hand or game ends", () => {
+    for (const points of [0, 3]) {
+      const done = lastTrick({ tricksWon: [9, 2], scores: [points, 0] }, {}, 1);
+      expect(done.phase).toBe(points ? "game-over" : "hand-over");
+      expect(viewFor(done, null)).toMatchObject({ booksWon: [10, 3], tricksWon: [9, 3], result: { books: 10 } });
+      for (const seat of [0, 1, 2, 3, null] as const) expect(viewFor(done, seat).legal).toBeNull();
+      expect(() => chooseAction(viewFor(done, done.turn))).toThrow("out of turn");
+    }
+  });
+
   it("shows a player only their own cards and the host none", () => {
     const state = newMatch(deck());
     const hidden = [...state.hands[0], ...state.hands[1], ...state.hands[3], ...state.kitty].map((c) => c.id);
@@ -266,41 +290,94 @@ describe("views", () => {
   });
 });
 
-describe("bot", () => {
-  /** What the bot in seat 0 does with this hand. `trick` lists the plays so far; the last one came from seat 3. */
-  function move(phase: "kitty" | "play", c: Partial<Contract>, hand: string[], ...trick: string[]): Action {
+describe("Bid Whist bot", () => {
+  function botDiscard(kind: BidKind, declaration: Action): State {
+    const state = run(newMatch(deck()), bid(4, kind), pass, pass, pass, declaration);
+    const view = viewFor(state, state.turn);
+    const before = structuredClone(view);
+    const action = chooseAction(view);
+    expect(view).toEqual(before);
+    return run(state, action);
+  }
+
+  it("buries both jokers in no-trump but protects them and the trump suit in suit play", () => {
+    const nt = botDiscard("no-trump", { type: "declare", direction: "high" });
+    const buried = ["joker-big", "joker-little", "clubs-2", "spades-3", "hearts-4", "diamonds-5"];
+    expect(nt.discards.map((c) => c.id).sort()).toEqual(buried.sort());
+    const suit = botDiscard("high", { type: "declare", trump: "spades" });
+    expect(suit.discards.every((c) => c.suit !== "joker" && c.suit !== "spades")).toBe(true);
+  });
+
+  it("keeps the ace and two and buries the king in low play", () => {
+    const state = botDiscard("low", { type: "declare", trump: "hearts" });
+    const held = state.hands[state.turn].map((c) => c.id);
+    expect(held).toContain("clubs-14");
+    expect(held).toContain("clubs-2");
+    expect(held).not.toContain("spades-13");
+  });
+
+  function expectPlay(c: Partial<Contract>, trick: string[], hand: string[], expected: string): void {
+    const turn = trick.length as Seat;
     const state: State = {
       ...newMatch(deck()),
-      phase,
-      turn: 0,
-      kitty: [],
+      phase: "play",
+      turn,
       contract: contract(c),
-      hands: [hand.map(card), [], [], []],
-      trick: trick.map((id, i) => ({ seat: (4 - trick.length + i) as Seat, card: card(id) })),
+      trick: plays(...trick),
+      hands: [[], [], [], []],
+      kitty: [],
     };
-    return chooseAction(viewFor(state, 0));
+    state.hands[turn] = hand.map(card);
+    const view = viewFor(state, turn);
+    const before = structuredClone(view);
+    const action = chooseAction(view);
+    expect(view).toEqual(before);
+    expect(action).toEqual({ type: "play", cardId: expected });
+    expect(() => run(state, action)).not.toThrow();
   }
-  const played = (cardId: string): Action => ({ type: "play", cardId });
 
-  it("knows that in a low hand the 2 is strong and the king is weak", () => {
-    expect(move("play", { direction: "low" }, ["hearts-13", "hearts-2"])).toEqual(played("hearts-2"));
-    expect(move("play", { direction: "high" }, ["hearts-13", "hearts-2"])).toEqual(played("hearts-13"));
+  it("leads by contract strength, including after a no-trump joker lead", () => {
+    const nt = { noTrump: true, trump: null };
+    expectPlay(nt, [], ["joker-big", "clubs-14"], "clubs-14");
+    expectPlay(nt, ["joker-big"], ["joker-little", "hearts-5"], "hearts-5");
+    expectPlay(nt, ["joker-big", "joker-little"], ["hearts-3", "hearts-14"], "hearts-14");
+    expectPlay({ direction: "low" }, [], ["hearts-2", "hearts-13"], "hearts-2");
+    expectPlay({ direction: "high" }, [], ["hearts-2", "hearts-13"], "hearts-13");
   });
 
-  it("leaves a book its partner is winning, and takes one from the other side as cheaply as it can", () => {
-    const hand = ["hearts-14", "hearts-10", "hearts-3"];
-    expect(move("play", {}, hand, "hearts-13", "hearts-4")).toEqual(played("hearts-3"));
-    expect(move("play", {}, hand, "hearts-4", "hearts-9")).toEqual(played("hearts-10"));
-    expect(move("play", {}, hand, "hearts-4", "joker-big")).toEqual(played("hearts-3"));
+  it("leads a side ace first, then its best trump when it holds four", () => {
+    expectPlay({}, [], ["clubs-14", "spades-3"], "clubs-14");
+    expectPlay({}, [], ["clubs-13", "spades-3", "spades-9", "spades-4", "joker-little"], "joker-little");
+    expectPlay({}, [], ["clubs-13", "spades-3", "spades-9", "spades-4"], "clubs-13");
   });
 
-  it("takes a book that a no-trump joker led, and throws no-trump jokers away first", () => {
-    const noTrump = { noTrump: true, trump: null };
-    expect(move("play", noTrump, ["hearts-14", "clubs-5", "joker-big"], "joker-little")).toEqual(played("clubs-5"));
-    const hand = ["joker-big", "joker-little", ...[2, 3, 4, 5, 9, 10, 11, 12, 13, 14].map((rank) => "clubs-" + rank)];
-    expect(move("kitty", noTrump, hand)).toMatchObject({
-      cardIds: expect.arrayContaining(["joker-big", "joker-little", "clubs-2", "clubs-3", "clubs-4", "clubs-5"]),
-    });
+  it("beats an opponent with the weakest legal winner, following suit before trumping", () => {
+    expectPlay({}, ["clubs-8"], ["clubs-3", "clubs-9", "clubs-14", "joker-big"], "clubs-9");
+    expectPlay({ direction: "low" }, ["clubs-5"], ["clubs-2", "clubs-4", "clubs-12"], "clubs-4");
+    expectPlay({}, ["clubs-14"], ["hearts-2", "spades-6", "joker-little"], "spades-6");
+    expectPlay({}, ["clubs-14"], ["clubs-3", "spades-6", "joker-little"], "clubs-3");
+  });
+
+  it("saves winners when a partner leads the trick or the opponents cannot be beaten", () => {
+    expectPlay({}, ["clubs-9", "clubs-4"], ["clubs-2", "clubs-14"], "clubs-2");
+    expectPlay({}, ["clubs-9", "clubs-4", "clubs-10"], ["clubs-2", "clubs-14"], "clubs-14");
+    expectPlay({ direction: "low" }, ["clubs-14"], ["clubs-2", "clubs-13"], "clubs-13");
+    expectPlay({ noTrump: true, trump: null }, ["clubs-14"], ["joker-little", "hearts-2"], "joker-little");
+  });
+
+  it("can take over high and low contracts with or without trump and finish from seat views", () => {
+    for (const direction of ["high", "low"] as const) {
+      for (const noTrump of [false, true]) {
+        const kind = noTrump ? "no-trump" : direction;
+        const declare: Action = noTrump ? { type: "declare", direction } : { type: "declare", trump: "clubs" };
+        let state = run(newMatch(deck()), bid(4, kind), pass, pass, pass, declare);
+        // One discard action and 48 plays. Each choice must pass the authoritative engine.
+        for (let move = 0; move < 49; move += 1) state = run(state, chooseAction(viewFor(state, state.turn)));
+        expect(state.tricksPlayed).toBe(12);
+        expect(state.hands.flat()).toHaveLength(0);
+        expect(state.result).not.toBeNull();
+      }
+    }
   });
 });
 
