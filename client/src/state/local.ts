@@ -12,7 +12,7 @@
  *   playerPose       the controls module, a few times a second: where my body is. The net layer
  *                    sends it to the server and App uses it to notice the table I am standing at.
  *   xrActive         state/xr.ts: true while an immersive session is running.
- *   vrMenu           whether the in-VR menu (tableui/VrMenu.tsx) is open: toggled by the X button (controls)
+ *   vrMenu           whether the in-VR menu (tableui/VrMenu.tsx) is open: toggled by the left controller's Menu button (controls)
  *                    or the menu's own button; state/xr.ts closes it when the session ends.
  *   focusTable       the table whose panel is shown when I am not seated: set by App when I walk
  *                    within reach of a table, or by a table picker.
@@ -21,7 +21,9 @@
 import { useSyncExternalStore } from "react";
 import type { Pose, TableId } from "../../../shared/protocol";
 
-export type Theme = "july4" | "newyear";
+/** The celebrations, in the order the VR menu goes round them, with the short name it shows. */
+export const THEMES = { july4: "Fourth of July", newyear: "New Year", mlk: "Dr. King Day" } as const;
+export type Theme = keyof typeof THEMES;
 
 export interface Comfort {
   /** The VR movement mode: "smooth" is Walk and teleport (the off-hand stick walks), "teleport" is Teleport only. */
@@ -101,7 +103,7 @@ function load(): Pick<LocalState, "theme" | "comfort"> {
       if (old && key === "locomotion") continue;
       if (typeof saved.comfort?.[key] === typeof comfort[key]) (comfort as Record<string, unknown>)[key] = saved.comfort[key];
     }
-    return { theme: saved.theme === "newyear" ? "newyear" : "july4", comfort };
+    return { theme: Object.keys(THEMES).includes(saved.theme) ? saved.theme : "july4", comfort };
   } catch {
     return fresh;
   }

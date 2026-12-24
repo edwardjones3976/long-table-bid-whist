@@ -7,6 +7,7 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 import type { Pose } from "../../shared/protocol";
+import { sitSpot } from "../../client/src/world/chairs";
 import { closeAll, problems } from "./helpers";
 import {
   button,
@@ -42,6 +43,8 @@ const BENCH = { x: -5.5, front: 10.8, top: 0.45 };
 const RADIUS = 0.3;
 const OPEN_FLOOR: Pose = { x: 0, z: 15.5, ry: 0 };
 const BEHIND_WALL: Pose = { x: 3, z: 11, ry: 0 };
+const { x, z, ry } = sitSpot("foyer-0");
+const BENCH_SEAT: Pose = { x, z, ry };
 
 /** Puts the head at a pose (the test hook) and waits until the rig reports it there, standing. */
 async function goTo(page: Page, pose: Pose): Promise<void> {
@@ -180,14 +183,17 @@ test("standing in a headset: the move stick walks and eases in, its click runs, 
   expect(now.x).toBeCloseTo(4, 2);
   await headAt(page, 0.1, 1.6, -0.25);
 
-  // Main hand set to left from the VR menu: the left controller's X then jumps, the right one's A opens and closes the menu.
+  // X opens nothing; the Menu button does. Main hand set to left from the VR menu: X then jumps, and the Menu button stays.
   await goTo(page, OPEN_FLOOR);
   await click(page, "left", "x-button");
+  await frames(page, 6);
+  expect(await menuOpen(page)).toBe(false);
+  await click(page, "left", "menu");
   await expect.poll(() => menuOpen(page)).toBe(true);
   await rayPress(page, "right", "vr-menu-hand");
   await expect.poll(() => comfort(page).then((c) => c.dominantHand)).toBe("left");
   await park(page, "right");
-  await click(page, "right", "a-button");
+  await click(page, "left", "menu");
   await expect.poll(() => menuOpen(page)).toBe(false);
   const leftJump = await feedbackFrom(page);
   await button(page, "left", "x-button", 1);
@@ -272,7 +278,7 @@ test("teleport in a headset: the turn stick aims from that hand and lands on the
   expect((await feedback()).cues.filter((c) => c.cue === "land" || c.cue === "refuse")).toEqual([]);
   await park(page, "right");
 
-  // The VR menu: opened by the left hand's ray, "Move" pressed with the right's, closed with X.
+  // The VR menu: opened by the left hand's ray, "Move" pressed with the right's, closed with the Menu button.
   expect((await comfort(page)).locomotion).toBe("smooth");
   await rayPress(page, "left", "vr-menu");
   await expect.poll(() => menuOpen(page)).toBe(true);
@@ -280,7 +286,7 @@ test("teleport in a headset: the turn stick aims from that hand and lands on the
   await rayPress(page, "right", "vr-menu-move");
   await expect.poll(() => comfort(page).then((c) => c.locomotion)).toBe("teleport");
   await park(page, "right");
-  await click(page, "left", "x-button");
+  await click(page, "left", "menu");
   await expect.poll(() => menuOpen(page)).toBe(false);
 
   // Teleport only: the move stick aims from the left hand and never walks.
@@ -300,11 +306,29 @@ test("teleport in a headset: the turn stick aims from that hand and lands on the
   expect(now.aiming).toBe(false);
   expect(Math.hypot(now.x - landed.x, now.z - landed.z)).toBeLessThan(0.001);
   await stick(page, "left", 0, 0);
+
+  // On a bench a half push stays seated, a full one stands up, and none of that push teleports.
+  await page.evaluate((seat) => window.__mansion.local.set({ seated: seat }), BENCH_SEAT);
+  const sitting = () => page.evaluate(() => window.__mansion.local.getState().seated !== null);
+  await frames(page, 10);
+  await stick(page, "left", 0, -0.55);
+  await frames(page, 10);
+  expect(await sitting()).toBe(true);
+  await stick(page, "left", 0, -1);
+  await expect.poll(sitting).toBe(false);
+  await page.waitForTimeout(600);
+  now = await rig(page);
+  expect(now.aiming).toBe(false);
+  await stick(page, "left", 0, 0);
+  await page.waitForTimeout(600);
+  const stood = await rig(page);
+  expect(Math.hypot(stood.x - now.x, stood.z - now.z)).toBeLessThan(0.001);
+  await goTo(page, OPEN_FLOOR);
   await park(page, "left");
 
-  // Back to walking, with jumping and vibration off: X opens the menu, the left ray presses "Move" and "Vibration",
+  // Back to walking, with jumping and vibration off: the Menu button opens the menu, the left ray presses "Move" and "Vibration",
   // the right ray "Jumping" and then closes it.
-  await click(page, "left", "x-button");
+  await click(page, "left", "menu");
   await expect.poll(() => menuOpen(page)).toBe(true);
   await rayPress(page, "left", "vr-menu-move");
   await expect.poll(() => comfort(page).then((c) => c.locomotion)).toBe("smooth");

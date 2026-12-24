@@ -247,7 +247,7 @@ export function LookEditor({ onClose }: { onClose: () => void }) {
   const [before, setBefore] = useState(false);
   const [zoom, setZoom] = useState<Zoom>("full");
   const [spin, setSpin] = useState(0);
-  const [light, setLight] = useState<Theme>(theme);
+  const [light, setLight] = useState<Theme>(theme === "newyear" ? "newyear" : "july4");
   // Counted, so the same words said twice (Undo, Undo) are a new line the screen reader reads again.
   const [news, setNews] = useState({ words: "", n: 0 });
   const say = (words: string) => setNews(({ n }) => ({ words, n: n + 1 }));

@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { hintLines, type HintInput } from "../../client/src/controls/hints";
 
-const standing: HintInput = { controller: true, seated: false, dominant: "right", locomotion: "smooth", jump: true };
+const standing: HintInput = { controller: true, seated: false, chair: false, dominant: "right", locomotion: "smooth", jump: true };
 const seated: HintInput = { ...standing, seated: true };
 
 describe("wrist hints", () => {
@@ -16,18 +16,18 @@ describe("wrist hints", () => {
       "Left stick: walk. Click it: run",
       "Right stick: turn. Forward, let go: teleport",
       "A: jump    B: cancel",
-      "X: menu    Y: hide these hints",
+      "Menu button: menu    Y: hide these hints",
     ]);
   });
 
-  it("gives the move stick to the off hand and jump to the main hand: for a left-handed player the sticks swap, and so do jump and menu", () => {
+  it("gives the move stick to the off hand and jump to the main hand: for a left-handed player the sticks swap, and so does jump; the Menu button stays", () => {
     const lines = hintLines({ ...standing, dominant: "left" });
     expect(lines).toContain("Right stick: walk. Click it: run");
     expect(lines).toContain("Left stick: turn. Forward, let go: teleport");
     // The walking thumb never has to leave its stick to jump.
     expect(lines).toContain("X: jump    B: cancel");
-    expect(lines).toContain("A: menu    Y: hide these hints");
-    expect(hintLines({ ...seated, dominant: "left" })).toContain("A: menu    Y: hide these hints");
+    expect(lines).toContain("Menu button: menu    Y: hide these hints");
+    expect(hintLines({ ...seated, dominant: "left" })).toContain("Menu button: menu    Y: hide these hints");
   });
 
   it("in Teleport only, the move stick aims a teleport and nothing walks or runs", () => {
@@ -53,12 +53,21 @@ describe("wrist hints", () => {
       "Trigger held on a card: carry it from afar",
       "Right stick: turn. Stick click: recentre",
       "B: put back what you carry",
-      "X: menu    Y: hide these hints",
+      "Menu button: menu    Y: hide these hints",
     ]);
     for (const input of [seated, { ...seated, locomotion: "teleport" as const }, { ...seated, jump: false }, { ...seated, dominant: "left" as const }]) {
       expect(hintLines(input).join(" ")).not.toMatch(/walk|run|jump|teleport/i);
     }
     expect(hintLines({ ...seated, dominant: "left" })).toContain("Left stick: turn. Stick click: recentre");
+  });
+
+  it("on a chair, sofa or lounger: moving stands up, with the walking stick and jump button of that main hand", () => {
+    const lounging = { ...seated, chair: true };
+    expect(hintLines(lounging)[0]).toBe("Move to stand up: Left stick, or A");
+    expect(hintLines({ ...lounging, dominant: "left" })[0]).toBe("Move to stand up: Right stick, or X");
+    expect(hintLines({ ...lounging, locomotion: "teleport" })[0]).toBe("Move to stand up: Left stick forward, or A");
+    expect(hintLines({ ...lounging, controller: false })[0]).toBe("Pinch at the Stand up sign: stand up");
+    expect(hintLines(lounging).join(" ")).not.toMatch(/card|drop zone/i);
   });
 
   it("tracked hands: only what a pinch can do, seated and standing", () => {
@@ -87,11 +96,11 @@ describe("wrist hints", () => {
 
   it("keeps every line short enough to read on the wrist, and never more than seven of them", () => {
     for (const controller of [true, false]) {
-      for (const isSeated of [true, false]) {
+      for (const [isSeated, chair] of [[true, false], [true, true], [false, false]] as const) {
         for (const dominant of ["left", "right"] as const) {
           for (const locomotion of ["smooth", "teleport"] as const) {
             for (const jump of [true, false]) {
-              const lines = hintLines({ controller, seated: isSeated, dominant, locomotion, jump });
+              const lines = hintLines({ controller, seated: isSeated, chair, dominant, locomotion, jump });
               expect(lines.length).toBeGreaterThanOrEqual(4);
               expect(lines.length).toBeLessThanOrEqual(7);
               for (const line of lines) expect(line.length, line).toBeLessThanOrEqual(60);

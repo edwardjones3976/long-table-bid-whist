@@ -7,6 +7,8 @@ export interface HintInput {
   controller: boolean;
   /** Seated at a card table: no walking, running, jumping or teleporting. */
   seated: boolean;
+  /** Seated on one of the house's chairs, sofas or loungers instead: walking or jumping stands up. */
+  chair: boolean;
   /** The main hand: its stick turns, the other hand's stick moves. */
   dominant: "left" | "right";
   /** "smooth" is Walk and teleport; "teleport" is Teleport only. */
@@ -15,8 +17,9 @@ export interface HintInput {
   jump: boolean;
 }
 
-export function hintLines({ controller, seated, dominant, locomotion, jump }: HintInput): string[] {
+export function hintLines({ controller, seated, chair, dominant, locomotion, jump }: HintInput): string[] {
   if (!controller) {
+    if (chair) return ["Pinch at the Stand up sign: stand up", "Point and pinch: press what the ray points at", "Pinch at a thing you touch: take it", "Menu button beside you: settings, leave"];
     // A pinch is a tracked hand's grip and trigger at once.
     return seated
       ? ["Pinch at a card, pile or token: take it", "Open your fingers over a drop zone: place it", "Point and pinch: press what the ray points at", "Menu button beside you: settings, leave"]
@@ -24,9 +27,17 @@ export function hintLines({ controller, seated, dominant, locomotion, jump }: Hi
   }
   const move = dominant === "right" ? "Left" : "Right";
   const turn = dominant === "right" ? "Right" : "Left";
-  // Jump is the main hand's lower face button and the menu the other hand's (controls/Player.tsx).
+  // Jump is the main hand's lower face button (controls/Player.tsx).
   const jumpKey = dominant === "right" ? "A" : "X";
-  const menuKey = dominant === "right" ? "X" : "A";
+  if (chair) {
+    return [
+      `Move to stand up: ${move} stick${locomotion === "teleport" ? " forward" : ""}, or ${jumpKey}`,
+      "Grip: take what that hand touches",
+      "Trigger: press what the ray points at",
+      `${turn} stick: turn. Stick click: recentre`,
+      "Menu button: menu    Y: hide these hints",
+    ];
+  }
   if (seated) {
     return [
       "Grip: take the card, pile or token you touch",
@@ -35,7 +46,7 @@ export function hintLines({ controller, seated, dominant, locomotion, jump }: Hi
       "Trigger held on a card: carry it from afar",
       `${turn} stick: turn. Stick click: recentre`,
       "B: put back what you carry",
-      `${menuKey}: menu    Y: hide these hints`,
+      "Menu button: menu    Y: hide these hints",
     ];
   }
   return [
@@ -44,6 +55,6 @@ export function hintLines({ controller, seated, dominant, locomotion, jump }: Hi
     locomotion === "smooth" ? `${move} stick: walk. Click it: run` : `${move} stick forward, let go: teleport`,
     `${turn} stick: turn. Forward, let go: teleport`,
     jump ? `${jumpKey}: jump    B: cancel` : "B: cancel",
-    `${menuKey}: menu    Y: hide these hints`,
+    "Menu button: menu    Y: hide these hints",
   ];
 }

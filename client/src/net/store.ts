@@ -1,13 +1,14 @@
 /**
  * The connection to the room server and everything it has told us.
  *
- *   net.getState()                 { connection, room, table, poses, gestures, lastError, me, roomAt, tableAt }
+ *   net.getState()                 { connection, room, table, poses, gestures, tosses, lastError, me, roomAt, tableAt }
  *   useStore((s) => s.room)        React hook; re-renders only when the selected value changes
  *   net.createRoom(name) ...       every action resolves to the server's Reply and never rejects;
  *                                  a refusal also lands in state.lastError as a sentence for the person
  *   myTable() / myPlace() / mySeat() / amManager()   derived from a state (default: the current one)
  *   net.setLook(look)              saves my look in this browser (state/look.ts) and shows it to the room
  *   net.gesture(kind)              plays a gesture for everyone else in the room
+ *   net.toss(bag, from, v)         throws a bag in the yard's bag toss, here and for everyone else in the room
  *
  * lastError is also where the server's notices land: a strike on my turn clock, and why I was taken off a table.
  *
@@ -33,6 +34,7 @@ import {
   type TableId,
   type TableSnapshot,
   type TableSummary,
+  type Toss,
 } from "../../../shared/protocol";
 import { myLook } from "../state/look";
 
@@ -45,6 +47,12 @@ export interface Gesture {
   at: number;
 }
 
+/** A throw in the yard's bag toss, mine included; `at` is Date.now() when it was thrown here or arrived. */
+export interface Tossed extends Toss {
+  memberId: string;
+  at: number;
+}
+
 export interface NetState {
   connection: Connection;
   room: RoomSnapshot | null;
@@ -54,6 +62,8 @@ export interface NetState {
   poses: Poses;
   /** Gestures that arrived in the last GESTURE_KEEP_MS, oldest first. */
   gestures: Gesture[];
+  /** Everyone's throws in their current round of the bag toss, each player's in order. */
+  tosses: Tossed[];
   lastError: string | null;
   /** My member id while in a room. */
   me: string | null;
@@ -158,6 +168,7 @@ export function createNet(connect: () => ClientSocket = () => io({ transports: [
     table: null,
     poses: {},
     gestures: [],
+    tosses: [],
     lastError: null,
     me: null,
     roomAt: 0,
@@ -207,11 +218,17 @@ export function createNet(connect: () => ClientSocket = () => io({ transports: [
   }
 
   /**
-   * True for table, pose and gesture events that belong to the membership just left: between the local leave and the
+   * True for table, pose, gesture and toss events that belong to the membership just left: between the local leave and the
    * first snapshot of a room joined afterwards, nothing the server says about a table or other members is for this tab.
    */
   function stale(): boolean {
     return leftAs !== null && state.room === null;
+  }
+
+  /** Adds a throw to its player's round. Another round's bags go (a throw missed while the connection was down never mixes two), and those who left the room take their rounds along. */
+  function addToss(memberId: string, { round, bag, from, v }: Toss): void {
+    const kept = state.tosses.filter((toss) => (toss.memberId === memberId ? toss.round === round && toss.bag < bag : state.room?.members.some((member) => member.id === toss.memberId)));
+    set({ tosses: [...kept, { memberId, round, bag, from, v, at: Date.now() }] });
   }
 
   function leaveLocally(message: string | null): void {
@@ -219,7 +236,7 @@ export function createNet(connect: () => ClientSocket = () => io({ transports: [
     held = null;
     standing = null;
     token.write(null);
-    set({ room: null, table: null, poses: {}, gestures: [], me: null, lastError: message });
+    set({ room: null, table: null, poses: {}, gestures: [], tosses: [], me: null, lastError: message });
   }
 
   /** Opens the socket on first use. Safe to call again. */
@@ -284,14 +301,17 @@ export function createNet(connect: () => ClientSocket = () => io({ transports: [
       const at = Date.now();
       set({ gestures: [...state.gestures.filter((gesture) => at - gesture.at < GESTURE_KEEP_MS), { memberId, kind, at }] });
     });
+    opened.on("toss", ({ memberId, ...toss }) => {
+      if (!stale()) addToss(memberId, toss);
+    });
     return opened;
   }
 
   async function ask<K extends Acked>(event: K, payload: PayloadOf<K>): Promise<ReplyOf<K>> {
     // The typed emitWithAck cannot be called with a generic event name, so the call is made untyped here only.
     const opened = open();
-    // A table request or gesture buffered while offline would be replayed before the resume and be refused as "not in a room".
-    if (!opened.connected && (event.startsWith("table:") || event === "gesture")) {
+    // A table request, gesture or throw buffered while offline would be replayed before the resume and be refused as "not in a room".
+    if (!opened.connected && (event.startsWith("table:") || event === "gesture" || event === "toss")) {
       return { ok: false, error: "internal", message: "Reconnecting. Try again in a moment." };
     }
     const sender = opened.timeout(ANSWER_TIMEOUT_MS) as unknown as {
@@ -425,6 +445,16 @@ export function createNet(connect: () => ClientSocket = () => io({ transports: [
       // Only a refusal is worth saying: a wave must not wipe a notice still on screen.
       if (!reply.ok) set({ lastError: reply.message });
       return reply;
+    },
+
+    /** Thrown here at once; what the server says is not shown: a throw the others miss costs the player nothing. */
+    toss(bag: number, from: Toss["from"], v: Toss["v"]): void {
+      const { me } = state;
+      if (me === null) return;
+      const last = state.tosses.filter((toss) => toss.memberId === me).at(-1);
+      const toss = { round: last && last.bag < bag ? last.round : Date.now(), bag, from, v };
+      addToss(me, toss);
+      void ask("toss", toss);
     },
 
     /** Sends a game action against the table revision on screen. */

@@ -114,14 +114,10 @@ export function tableWords(cards: TableCards): string[] {
   return lines;
 }
 
-/** The winner and the score explanation once the game is over, else null. */
-export function resultSummary(description: TableDescription, phase: string | null): { headline: string; lines: string[] } | null {
+/** Who won, in words, once the game is over, else null. */
+export function resultHeadline(description: TableDescription, phase: string | null): string | null {
   if (phase !== "game-over") return null;
-  const headline = description.statusLines.find((line) => line.endsWith("won the game.")) ?? "The game is over.";
-  return {
-    headline,
-    lines: description.statusLines.filter((line) => line !== headline && !line.startsWith("House rules")),
-  };
+  return description.statusLines.find((line) => line.endsWith("won the game.")) ?? "The game is over.";
 }
 
 /** The button a second select on an already picked card presses: only where exactly one card is played or discarded. */

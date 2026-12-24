@@ -8,12 +8,13 @@
  *   cue("land")                                    sound only: no controller named
  *
  * Cues: hover, grab, place and refuse for things in the hand; land for feet
- * reaching a surface (a jump, a drop, a teleport); splash for going into the pool;
- * tick for each of my last ten seconds on the turn clock (its buzz goes once, as they begin).
+ * reaching a surface (a jump, a drop, a teleport); splash for going into the pool; stroke for a strong pull while swimming;
+ * tick for each of my last ten seconds on the turn clock (its buzz goes once, as they begin);
+ * over for the end of a game at my table, a short fanfare.
  */
 import { local } from "../state/local";
 
-export type Cue = "hover" | "grab" | "place" | "refuse" | "land" | "splash" | "tick";
+export type Cue = "hover" | "grab" | "place" | "refuse" | "land" | "splash" | "stroke" | "tick" | "over";
 
 /** Buzz strength (0 to 1) and length in milliseconds. */
 export const BUZZ: Record<Cue, readonly [number, number]> = {
@@ -23,18 +24,29 @@ export const BUZZ: Record<Cue, readonly [number, number]> = {
   refuse: [0.4, 90],
   land: [0.6, 40],
   splash: [0.7, 70],
+  stroke: [0.35, 40],
   tick: [0.9, 150],
+  over: [0.8, 400],
 };
 
-/** Start pitch in Hz, length in seconds and loudness. Hovering is silent, or it would chatter. */
-const TONE: Record<Cue, readonly [number, number, number] | null> = {
-  hover: null,
-  grab: [520, 0.05, 0.06],
-  place: [180, 0.09, 0.12],
-  refuse: [140, 0.16, 0.08],
-  land: [110, 0.1, 0.1],
-  splash: [90, 0.28, 0.14],
-  tick: [1200, 0.035, 0.05],
+/** Start pitch in Hz, length in seconds and loudness; the note of a tune also says when it starts, and holds its pitch. */
+type Note = readonly [pitch: number, length: number, loudness: number, starts?: number];
+/** Hovering is silent, or it would chatter. */
+const TONE: Record<Cue, readonly Note[]> = {
+  hover: [],
+  grab: [[520, 0.05, 0.06]],
+  place: [[180, 0.09, 0.12]],
+  refuse: [[140, 0.16, 0.08]],
+  land: [[110, 0.1, 0.1]],
+  splash: [[90, 0.28, 0.14]],
+  stroke: [[130, 0.18, 0.06]],
+  tick: [[1200, 0.035, 0.05]],
+  over: [
+    [523, 0.2, 0.1, 0],
+    [659, 0.2, 0.1, 0.15],
+    [784, 0.2, 0.1, 0.3],
+    [1047, 0.7, 0.12, 0.45],
+  ],
 };
 
 interface Buzzable {
@@ -57,24 +69,25 @@ export function buzz(name: Cue, source: unknown): void {
 let audio: AudioContext | null = null;
 
 export function sound(name: Cue): void {
-  const tone = TONE[name];
-  if (!tone || !local.getState().comfort.sounds || typeof AudioContext === "undefined") return;
+  const notes = TONE[name];
+  if (!notes.length || !local.getState().comfort.sounds || typeof AudioContext === "undefined") return;
   try {
     audio ??= new AudioContext();
     // Browsers keep audio paused until the page has been clicked; the first cue after that starts it.
     if (audio.state === "suspended") void audio.resume().catch(() => {});
-    const [pitch, length, loudness] = tone;
-    const at = audio.currentTime;
-    const voice = audio.createOscillator();
-    const level = audio.createGain();
-    voice.type = "triangle";
-    voice.frequency.setValueAtTime(pitch, at);
-    voice.frequency.exponentialRampToValueAtTime(pitch * 0.6, at + length);
-    level.gain.setValueAtTime(loudness, at);
-    level.gain.exponentialRampToValueAtTime(0.0001, at + length);
-    voice.connect(level).connect(audio.destination);
-    voice.start(at);
-    voice.stop(at + length);
+    for (const [pitch, length, loudness, starts] of notes) {
+      const at = audio.currentTime + (starts ?? 0);
+      const voice = audio.createOscillator();
+      const level = audio.createGain();
+      voice.type = "triangle";
+      voice.frequency.setValueAtTime(pitch, at);
+      if (starts === undefined) voice.frequency.exponentialRampToValueAtTime(pitch * 0.6, at + length);
+      level.gain.setValueAtTime(loudness, at);
+      level.gain.exponentialRampToValueAtTime(0.0001, at + length);
+      voice.connect(level).connect(audio.destination);
+      voice.start(at);
+      voice.stop(at + length);
+    }
   } catch {
     // Audio is a nicety; never let it break a card play.
   }

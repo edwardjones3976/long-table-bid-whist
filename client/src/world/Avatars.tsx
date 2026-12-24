@@ -1,7 +1,7 @@
 /**
  * The other people in the room, each drawn from their own look (avatar/figure.ts) and brought to life by
  * avatar/motion.ts: walking and running, a tuck in a jump, floating in the pool, sitting at their seat with a
- * fan of card backs, glancing to whoever has the turn at my table, gestures, end-of-hand reactions
+ * fan of card backs, glancing to whoever has the turn at my table, gestures, reactions at the table
  * (avatar/reactions.ts), and a VR player's own head and hands. Each wears a name plate in their plate
  * colour with their symbol, always turned to the viewer. Bots are drawn the same way (world/Bots.tsx), told apart by a
  * steel blue plate in a dark frame with an antenna, marks no person's plate has.
@@ -10,17 +10,20 @@
  * comfort switch); out of view and out of the foyer mirror's reflection it holds still, and beyond PAUSE_M too unless a
  * gesture plays (it is posed once first, so a far seated figure still sits). Hide gestures
  * stops the others' gestures. A look from the server is cleaned again here, so an option this build does not know falls
- * back field by field. Avatars are scenery to pointers, and show nothing a player could not already see:
+ * back field by field. Somebody whose body rests on one of the house's other seats (world/chairs.ts) is drawn sitting on it.
+ * The party's guests (world/guests.ts) are drawn the same way, without a plate: they are company, not players.
+ * Avatars are scenery to pointers, and show nothing a player could not already see:
  * the cards in hand are only ever backs.
  */
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CylinderGeometry, DoubleSide, Frustum, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, Object3D, PlaneGeometry, Sphere, SphereGeometry, Vector3, type Group } from "three";
 import { cleanLook, hexOf, type Look } from "../../../shared/avatar";
-import type { MemberInfo, Pose, Seat, TableId, TableStatus } from "../../../shared/protocol";
+import type { GameView, MemberInfo, Pose, Seat, TableId, TableStatus } from "../../../shared/protocol";
 import { buildFigure, type Detail, type Figure } from "../avatar/figure";
 import { measure } from "../avatar/measure";
 import {
+  ACT_MS,
   actNow,
   animate,
   bearing,
@@ -33,10 +36,12 @@ import {
   seatedLegs,
   easeLook,
   SEATED_HEAD,
+  STILL,
   seatOf,
   seedOf,
   stepAir,
   stepGait,
+  stepLie,
   tuckOf,
   wrap,
   type Mover,
@@ -45,19 +50,24 @@ import {
   type Seated,
 } from "../avatar/motion";
 import { applyRig } from "../avatar/pose";
-import { reactionsOn, watchHands } from "../avatar/reactions";
+import { encore, reactionsOn, watchHands, watchPlay, type Reaction } from "../avatar/reactions";
 import { noRaycast } from "../controls/Hands";
 import { net, useStore } from "../net/store";
 import { local } from "../state/local";
+import { matchWinners } from "../ui/actions";
 import { CARD_ASPECT, makeCardBackTexture, SUIT_SYMBOLS } from "../ui/cards";
 import { makeTextTexture, releaseTexture, textAspect } from "../ui/text";
 import { seatPose } from "./layout";
 import { inReflection, mirrorShown } from "./Mirror";
+import type { Placed } from "./guests";
+import { sitSpotAt } from "./chairs";
 
 /** Full detail within this many metres of the viewer. */
 const NEAR_M = 8;
 /** Beyond this many metres a figure stops animating. */
 const PAUSE_M = 15;
+/** Beyond this many metres a party guest is not drawn: walls or a long view of the house are in between. */
+const GUEST_M = 34;
 const PLATE_HEIGHT = 0.22;
 /** How long a lean in to play a card takes, s. */
 const LEAN_S = 0.8;
@@ -66,7 +76,7 @@ const CARD_W = 0.085;
 
 /** Everyone's eased place and speed this frame, mine included: the others' eyes follow whoever is moving. */
 const movers = new Map<string, Mover>();
-/** End-of-hand reactions started at my table, kept a few seconds. */
+/** Reactions at my table, kept until they have played; those still to come are dated ahead. */
 const reactionLog: Played[] = [];
 const view = { frustum: new Frustum(), matrix: new Matrix4(), eye: new Vector3(), sphere: new Sphere(new Vector3(), 1.1) };
 
@@ -74,8 +84,8 @@ const view = { frustum: new Frustum(), matrix: new Matrix4(), eye: new Vector3()
 export const drawn = new Map<string, { memberId: string; lookKey: string; detail: Detail; triangles: number; gesture: string | null; animated: number }>();
 
 /**
- * Whether a figure is posed this frame: never out of view; beyond PAUSE_M only while a gesture plays (a wave from
- * the backyard reads across the house), or once after it is built or changes seat, so a far figure is never left in
+ * Whether a figure is posed this frame: never out of view; beyond PAUSE_M only while it is up to something (walking, or a
+ * wave from the backyard, reads across the house, and a walker held still would glide), or once after it is built or changes seat, so a far figure is never left in
  * its rest pose.
  */
 export const animates = (distance: number, seen: boolean, acting: boolean, posed: boolean): boolean => seen && (distance <= PAUSE_M || acting || !posed);
@@ -207,11 +217,15 @@ interface AvatarProps {
   mine: boolean;
   /** A bot: a framed steel plate with an antenna, and at my table it reaches in over its whole turn. */
   bot?: boolean;
-  /** Where a figure that sends no pose is at a Date.now() time: a bot's chair, a walker on its loop. */
-  place?: (now: number) => Pose;
+  /** Where a figure that sends no pose is at a Date.now() time: a bot's chair, a walker on its loop, a guest at the party. */
+  place?: (now: number) => Placed;
+  /** A party guest: no name plate. */
+  guest?: boolean;
+  /** Something a guest works with, held in the right hand. */
+  tool?: Object3D;
 }
 
-export function Avatar({ member, seat, status, mine, bot = false, place: placeAt }: AvatarProps) {
+export function Avatar({ member, seat, status, mine, bot = false, place: placeAt, guest = false, tool }: AvatarProps) {
   const { id, name } = member;
   // A new room snapshot brings a new look object each time: rebuild only when the look itself changes.
   const lookKey = JSON.stringify(member.look);
@@ -241,6 +255,7 @@ export function Avatar({ member, seat, status, mine, bot = false, place: placeAt
   const motion = useRef({
     gait: { phase: 0, speed: 0 },
     air: { ground: 0, settled: 0 },
+    lie: 0,
     rig: newRig(),
     seed: seedOf(id),
     cards: -1,
@@ -272,6 +287,7 @@ export function Avatar({ member, seat, status, mine, bot = false, place: placeAt
     slapped.position.set(0, -m.hand * 0.3, 0);
     slapped.rotation.set(0, Math.PI / 2, Math.PI);
     built.joints.handR.add(slapped);
+    if (tool) built.joints.handR.add(tool);
     body.current?.add(built.root);
     figure.current = Object.assign(built, { detail });
     motion.current.mouth = "";
@@ -279,30 +295,34 @@ export function Avatar({ member, seat, status, mine, bot = false, place: placeAt
     return () => {
       fan.removeFromParent();
       slapped.removeFromParent();
+      tool?.removeFromParent();
       built.dispose();
       figure.current = null;
     };
-  }, [look, detail, fan, slapped, m]);
+  }, [look, detail, fan, slapped, m, tool]);
 
   const hex = plateColour(look, bot);
   const symbol = bot ? "none" : look.plateSymbol;
-  const texture = useMemo(() => makeTextTexture([plateText(name, symbol)], { fontPx: 56, background: hex, color: plateInk(hex) }), [name, symbol, hex]);
-  useEffect(() => () => releaseTexture(texture), [texture]);
+  const texture = useMemo(() => (guest ? null : makeTextTexture([plateText(name, symbol)], { fontPx: 56, background: hex, color: plateInk(hex) })), [guest, name, symbol, hex]);
+  useEffect(() => () => void (texture && releaseTexture(texture)), [texture]);
   const plateY = (seat ? m.height - (m.joints.pelvis[1] - seatedLegs(m).pelvisY) : m.height) + plateLift(id, seat?.seat ?? null);
 
   useFrame(({ camera, clock }, delta) => {
     const root = group.current;
-    if (!root || !body.current || !plate.current) return;
+    if (!root || !body.current) return;
     const state = net.getState();
     const now = Date.now();
-    const pose = placeAt ? placeAt(now) : state.poses[id];
+    const pose: Placed | undefined = placeAt ? placeAt(now) : state.poses[id];
     root.visible = pose !== undefined;
     if (!pose) return void drawn.delete(id);
     const st = motion.current;
-    const t = clock.elapsedTime;
+    // Guests move to the shared clock: the food on the grill turns on their cook's flick (world/Grill.tsx).
+    const t = guest ? now / 1000 : clock.elapsedTime;
     const dt = Math.min(delta, 0.1);
     // At a table they sit in their own chair, whatever their head is doing.
     const place = seat ? sitPlace(seat.tableId, seat.seat) : pose;
+    // On one of the house's other seats, as anyone can be: a guest, or a player who picked its pin (world/Seats.tsx).
+    const chair = seat ? null : sitSpotAt(pose);
     // The feet height: a jump, a bench top, the pool. Older clients send none, which is the floor.
     const y = seat ? 0 : (pose.y ?? 0);
     const { position } = root;
@@ -315,8 +335,6 @@ export function Avatar({ member, seat, status, mine, bot = false, place: placeAt
     st.gait = stepGait(st.gait, teleport || seat ? 0 : Math.hypot(position.x - x0, position.z - z0), dt, m);
     st.air = teleport ? { ground: position.y, settled: 0 } : stepAir(st.air, position.y, dt > 0 ? (position.y - y0) / dt : 0, dt);
     movers.set(id, { x: position.x, z: position.z, speed: st.gait.speed });
-    // The world turn: in VR the camera sits inside the rig, which is itself turned. The plate has no turned parent.
-    camera.getWorldQuaternion(plate.current.quaternion);
 
     let seated: Seated | null = null;
     if (seat) {
@@ -341,33 +359,52 @@ export function Avatar({ member, seat, status, mine, bot = false, place: placeAt
       st.reach = reachToward(st.reach, !!(bot && live && game.turn === seat.seat), dt);
       const played = since >= 0 && since < LEAN_S ? Math.sin((Math.PI * since) / LEAN_S) : 0;
       seated = { holding: cards > 0, lean: Math.max(played, st.reach), look: st.look };
-    } else if (st.fan) layFan(fan, (st.fan = 0));
+    } else {
+      if (st.fan) layFan(fan, (st.fan = 0));
+      if (chair) seated = { holding: false, lean: 0, look: null, height: chair.height };
+    }
 
     camera.getWorldPosition(view.eye);
     const distance = view.eye.distanceTo(position);
     const { comfort } = local.getState();
     const want = detailFor(distance, detail ?? "far", comfort.simpleShapes);
     if (want !== detail) setDetail(want);
-    // Standing, past NEAR_M the plate grows with distance (up to twice), so a name still reads across a lounge or the yard;
-    // it grows upward, off the head. Seated plates keep their size under the table's board; a bot's antenna grows anyway.
-    const far = Math.min(2, Math.max(1, distance / NEAR_M));
-    const grow = seat ? 1 : far;
-    plate.current.scale.set(textAspect(texture) * PLATE_HEIGHT * grow, PLATE_HEIGHT * grow, 1);
-    plate.current.position.y = plateY + ((grow - 1) * PLATE_HEIGHT) / 2;
-    if (antenna.current) {
-      antenna.current.position.y = plate.current.position.y + (PLATE_HEIGHT * grow) / 2;
-      antenna.current.scale.setScalar(far);
+    // A guest too far away to see is built all the same, so walking into the yard does not build the whole party at once.
+    root.visible = !guest || distance < GUEST_M;
+    if (!root.visible) return;
+    if (plate.current && texture) {
+      // The world turn: in VR the camera sits inside the rig, which is itself turned. The plate has no turned parent.
+      camera.getWorldQuaternion(plate.current.quaternion);
+      // Standing, past NEAR_M the plate grows with distance (up to twice), so a name still reads across a lounge or the yard;
+      // it grows upward, off the head. Seated plates keep their size under the table's board; a bot's antenna grows anyway.
+      const far = Math.min(2, Math.max(1, distance / NEAR_M));
+      const grow = seat ? 1 : far;
+      plate.current.scale.set(textAspect(texture) * PLATE_HEIGHT * grow, PLATE_HEIGHT * grow, 1);
+      const sunk = chair ? m.joints.pelvis[1] - seatedLegs(m, chair.height).pelvisY : 0;
+      plate.current.position.y = plateY - sunk + ((grow - 1) * PLATE_HEIGHT) / 2;
+      if (antenna.current) {
+        antenna.current.position.y = plate.current.position.y + (PLATE_HEIGHT * grow) / 2;
+        antenna.current.scale.setScalar(far);
+      }
     }
     const built = figure.current;
-    const act = actNow(id, now, comfort.hideGestures ? [] : state.gestures, reactionLog);
+    const act = pose.act ?? actNow(id, now, comfort.hideGestures ? [] : state.gestures, reactionLog);
+    const floating = !seated && isFloating(position.x, position.z, position.y);
+    if (teleport) st.posed = "";
+    st.lie = stepLie(teleport ? 0 : st.lie, { floating, act, gait: st.gait }, dt);
     slapped.visible = act?.kind === "slap";
     const info = built && { memberId: id, lookKey, detail: built.detail, triangles: built.triangles, gesture: act?.kind ?? null, animated: st.animated };
     if (info) drawn.set(id, info);
     view.sphere.center.set(position.x, position.y + 0.9, position.z);
     // The mirror draws the scene again, so someone behind me but in its reflection keeps moving there.
     const seen = view.frustum.intersectsSphere(view.sphere) || (mirrorShown.rendered && inReflection(view.eye.x, view.eye.z, position.x, position.z));
-    const seatKey = seat ? `${seat.tableId}:${seat.seat}` : "standing";
-    if (!built || !animates(distance, seen, act !== null, st.posed === seatKey)) return;
+    const seatKey = seat ? `${seat.tableId}:${seat.seat}` : (chair?.id ?? "standing");
+    const busy = act !== null || pose.doing !== undefined || st.gait.speed >= STILL || st.lie > 0;
+    if (!built || !animates(distance, seen, busy, st.posed === seatKey)) {
+      // What they did unseen has left the last pose behind: they are posed again when next in view.
+      if (busy) st.posed = "";
+      return;
+    }
     st.posed = seatKey;
     st.animated = t;
     if (info) info.animated = t;
@@ -378,11 +415,13 @@ export function Avatar({ member, seat, status, mine, bot = false, place: placeAt
         m,
         seed: st.seed,
         gait: st.gait,
-        tuck: seat ? 0 : tuckOf(st.air, position.y),
-        floating: !seat && isFloating(position.x, position.z, position.y),
+        tuck: seated ? 0 : tuckOf(st.air, position.y),
+        floating,
+        lie: st.lie,
         seated,
         act,
-        ...liveParts(pose, seat !== null),
+        doing: pose.doing,
+        ...liveParts(pose, seated !== null),
         calm: comfort.reducedMotion,
       },
       st.rig,
@@ -398,22 +437,24 @@ export function Avatar({ member, seat, status, mine, bot = false, place: placeAt
   return (
     <group ref={group} visible={false} name={`avatar-${id}`}>
       <group ref={body} />
-      <mesh ref={plate} name="plate" position={[0, plateY, 0]} scale={[textAspect(texture) * PLATE_HEIGHT, PLATE_HEIGHT, 1]} raycast={noRaycast}>
-        <planeGeometry />
-        {/* Not tone mapped: drawn in exactly the colours whose 4.5 contrast is checked. */}
-        <meshBasicMaterial map={texture} toneMapped={false} />
-        {/* Behind the plate (it faces the viewer along +z), larger by the frame each side; it scales with the plate. */}
-        {bot && (
-          <mesh
-            name="frame"
-            geometry={ANTENNA.frame}
-            material={ANTENNA.dark}
-            position={[0, 0, -0.005]}
-            scale={[1 + (2 * FRAME) / textAspect(texture), 1 + 2 * FRAME, 1]}
-            raycast={noRaycast}
-          />
-        )}
-      </mesh>
+      {texture && (
+        <mesh ref={plate} name="plate" position={[0, plateY, 0]} scale={[textAspect(texture) * PLATE_HEIGHT, PLATE_HEIGHT, 1]} raycast={noRaycast}>
+          <planeGeometry />
+          {/* Not tone mapped: drawn in exactly the colours whose 4.5 contrast is checked. */}
+          <meshBasicMaterial map={texture} toneMapped={false} />
+          {/* Behind the plate (it faces the viewer along +z), larger by the frame each side; it scales with the plate. */}
+          {bot && (
+            <mesh
+              name="frame"
+              geometry={ANTENNA.frame}
+              material={ANTENNA.dark}
+              position={[0, 0, -0.005]}
+              scale={[1 + (2 * FRAME) / textAspect(texture), 1 + 2 * FRAME, 1]}
+              raycast={noRaycast}
+            />
+          )}
+        </mesh>
+      )}
       {bot && (
         <group ref={antenna} name="antenna" position={[0, plateY + PLATE_HEIGHT / 2, 0]}>
           <mesh geometry={ANTENNA.stick} material={ANTENNA.dark} raycast={noRaycast} />
@@ -426,24 +467,39 @@ export function Avatar({ member, seat, status, mine, bot = false, place: placeAt
 
 // ---- everyone ----
 
-/** Watches my table's snapshots for the end of a hand and starts the others' reactions (avatar/reactions.ts). */
-function useHandReactions(): void {
+/**
+ * Watches my table's snapshots and starts the reactions there (avatar/reactions.ts): everyone else's at the end of a
+ * hand, and the bots' alone during play and in the encore when the game is over.
+ */
+function useTableReactions(): void {
   const table = useStore((state) => state.table);
-  const seen = useRef<{ tableId: TableId | null; key: string | null }>({ tableId: null, key: null });
+  const seen = useRef<{ tableId: TableId | null; key: string | null; view: GameView | null }>({ tableId: null, key: null, view: null });
   useEffect(() => {
     const tableId = table?.tableId ?? null;
-    if (seen.current.tableId !== tableId) seen.current = { tableId, key: null };
+    if (seen.current.tableId !== tableId) seen.current = { tableId, key: null, view: null };
     if (!table) return;
-    const { seen: key, bySeat } = watchHands(seen.current.key, table, reactionsOn(local.getState().comfort));
-    seen.current.key = key;
-    if (!bySeat) return;
+    const allowed = reactionsOn(local.getState().comfort);
+    const { seen: key, bySeat } = watchHands(seen.current.key, table, allowed);
+    const inPlay = allowed ? watchPlay(seen.current.view, table.view) : {};
+    seen.current = { tableId, key, view: table.view };
     const { room, me } = net.getState();
     const seats = room?.tables.find((summary) => summary.id === table.tableId)?.seats;
-    const at = Date.now();
-    reactionLog.splice(0, reactionLog.length, ...reactionLog.filter((played) => at - played.at < 2000));
-    bySeat.forEach((kind, i) => {
-      const memberId = seats?.[i].occupant === "bot" ? botId(table.tableId, i as Seat) : seats?.[i].memberId;
-      if (kind && memberId && memberId !== me) reactionLog.push({ memberId, kind, at });
+    if (!seats) return;
+    const now = Date.now();
+    reactionLog.splice(0, reactionLog.length, ...reactionLog.filter((played) => now - played.at < 2000));
+    const won = bySeat && table.view?.phase === "game-over" ? matchWinners(table.view) : null;
+    seats.forEach((info, i) => {
+      const seat = i as Seat;
+      const bot = info.occupant === "bot";
+      const memberId = bot ? botId(table.tableId, seat) : info.memberId;
+      if (!memberId || memberId === me) return;
+      let at = now;
+      const acts: (Reaction | null | undefined)[] = [bySeat?.[seat], ...(bot ? [inPlay[seat], ...(won ? encore(won.includes(seat)) : [])] : [])];
+      for (const kind of acts) {
+        if (!kind) continue;
+        reactionLog.push({ memberId, kind, at });
+        at += ACT_MS[kind];
+      }
     });
   }, [table]);
 }
@@ -452,7 +508,7 @@ export function Avatars() {
   const room = useStore((state) => state.room);
   const myTableId = useStore((state) => state.table?.tableId ?? null);
   const mine = useRef({ x: 0, z: 0, speed: 0 });
-  useHandReactions();
+  useTableReactions();
 
   // Before the avatars' own frames: what the camera sees, and how fast I am moving.
   useFrame(({ camera }, delta) => {

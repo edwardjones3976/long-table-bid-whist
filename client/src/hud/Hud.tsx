@@ -75,6 +75,7 @@ function Settings() {
         <select data-testid="theme" value={theme} onChange={(event) => local.set({ theme: event.target.value as Theme })}>
           <option value="july4">Fourth of July</option>
           <option value="newyear">New Year's Eve</option>
+          <option value="mlk">Martin Luther King Jr. Day</option>
         </select>
       </label>
       <label>

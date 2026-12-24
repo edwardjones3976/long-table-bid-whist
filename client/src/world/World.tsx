@@ -3,22 +3,27 @@
  *
  *   <World />     (no props; inside the R3F <Canvas> and <XR>)
  *
- * Follows the local store: theme picks the sky, light, decor and fireworks;
+ * Follows the local store: theme picks the sky, light, decor, pictures and fireworks;
  * comfort.reducedMotion freezes the fireworks and slows the countdown clock.
  * The foyer mirror, and my own reflection in it, is world/Mirror.tsx.
  * Colliders are layout's business: this file only draws.
  */
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
-import { BackSide, BufferAttribute, BufferGeometry, PointsMaterial, type Points } from "three";
+import { BackSide, BufferAttribute, BufferGeometry, PlaneGeometry, PointsMaterial, type Points } from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { useLocal, type Theme } from "../state/local";
-import { canvasTexture, FONT_STACK, makeTextTexture, textAspect } from "../ui/text";
+import { canvasTexture, FONT_STACK, makeTextTexture, releaseTexture, textAspect, type TextOptions } from "../ui/text";
 import { artwork, paintArtwork } from "./art";
 import { useMusic } from "./Music";
 import { Parts } from "./Parts";
 import { Mirror } from "./Mirror";
-import { ARTWORKS, CLOCK, decor, labels, rng, structure, type Artwork, type Label } from "./plan";
+import { artworks, BANNER, BANNERS, CLOCK, decor, labels, PLATE, plateY, rng, SERVICE_BOARD, structure, type Artwork, type Label } from "./plan";
 import { BURST_LIFE, BURST_POINTS, burstDirections, burstFrame, burstPlan, countdownText, LOOKS, type Look } from "./theme";
+import { Race } from "./Race";
+import { Seats } from "./Seats";
+import { Toss } from "./Toss";
+import { CAPTIONS } from "./tribute";
 
 const SKY_RADIUS = 150;
 
@@ -82,18 +87,90 @@ function SignBoard({ label }: { label: Label }) {
   );
 }
 
+interface Board {
+  x: number;
+  y: number;
+  z: number;
+  ry: number;
+  w: number;
+  h: number;
+  /** The strip of the texture it shows, as fractions of the height from the bottom; all of it when left out. */
+  strip?: [from: number, to: number];
+}
+
+/** Several flat boards as one geometry, so they cost one draw call and share one texture. */
+function boardGeometry(boards: readonly Board[]): BufferGeometry {
+  const planes = boards.map(({ x, y, z, ry, w, h, strip: [from, to] = [0, 1] }) => {
+    const plane = new PlaneGeometry(w, h).rotateY(ry).translate(x, y, z);
+    const uv = plane.getAttribute("uv");
+    for (let i = 0; i < uv.count; i++) uv.setY(i, from + (to - from) * uv.getY(i));
+    return plane;
+  });
+  const merged = mergeGeometries(planes);
+  for (const plane of planes) plane.dispose();
+  return merged;
+}
+
+/** A framed picture and, for the ones that have a caption, the plate under it: both on one canvas, 1024 pixels at most. */
 function FramedArt({ art }: { art: Artwork }) {
-  const texture = useMemo(() => {
+  const { texture, geometry } = useMemo(() => {
+    const caption = art.id === "gathering" || art.id === "rhythm" ? null : CAPTIONS[art.id];
+    const plate = caption ? PLATE.h / PLATE.w : 0;
     const canvas = document.createElement("canvas");
-    canvas.width = 768;
-    canvas.height = 576;
-    paintArtwork(canvas, artwork(art.id));
-    return canvasTexture(canvas);
-  }, [art.id]);
-  useEffect(() => () => texture.dispose(), [texture]);
+    canvas.width = caption ? Math.min(1024, Math.floor(1024 / (art.h / art.w + plate))) : 768;
+    const picture = Math.floor((canvas.width * art.h) / art.w);
+    canvas.height = picture + Math.floor(canvas.width * plate);
+    paintArtwork(canvas, artwork(art.id), picture);
+    const edge = 1 - picture / canvas.height;
+    const boards: Board[] = [{ ...art, strip: [edge, 1] }];
+    if (caption) {
+      const strip = canvas.height - picture;
+      const context = canvas.getContext("2d")!;
+      context.fillStyle = "#1c2f52";
+      context.fillRect(0, picture, canvas.width, strip);
+      context.textAlign = "center";
+      context.textBaseline = "middle";
+      context.fillStyle = "#fff6e0";
+      context.font = `700 ${strip * 0.3}px ${FONT_STACK}`;
+      context.fillText(caption[0], canvas.width / 2, picture + strip * 0.32, canvas.width * 0.94);
+      context.font = `400 ${strip * 0.25}px ${FONT_STACK}`;
+      context.fillText(caption[1], canvas.width / 2, picture + strip * 0.7, canvas.width * 0.94);
+      boards.push({ ...art, y: plateY(art), w: PLATE.w, h: PLATE.h, strip: [0, edge] });
+    }
+    return { texture: canvasTexture(canvas), geometry: boardGeometry(boards) };
+  }, [art]);
+  useEffect(
+    () => () => {
+      texture.dispose();
+      geometry.dispose();
+    },
+    [texture, geometry],
+  );
   return (
-    <mesh position={[art.x, art.y, art.z]} rotation={[0, art.ry, 0]}>
-      <planeGeometry args={[art.w, art.h]} />
+    <mesh name={`art-${art.id}`} geometry={geometry}>
+      <meshBasicMaterial map={texture} />
+    </mesh>
+  );
+}
+
+/** Dr. King Day's words: the day's name on every banner, and the board of things to do together. */
+const TRIBUTE_BOARDS: [string[], TextOptions, Board[]][] = [
+  [[BANNER.text], { fontPx: 64, width: 1024, background: "#23406d", color: "#fff6e0" }, BANNERS.map((at) => ({ ...at, w: BANNER.w, h: BANNER.h }))],
+  [SERVICE_BOARD.lines, { fontPx: 56, width: 860, background: "#23406d", color: "#fff6e0" }, [SERVICE_BOARD]],
+];
+
+function TextBoards({ lines, options, boards }: { lines: string[]; options: TextOptions; boards: Board[] }) {
+  const texture = useMemo(() => makeTextTexture(lines, options), [lines, options]);
+  const geometry = useMemo(() => boardGeometry(boards), [boards]);
+  useEffect(
+    () => () => {
+      releaseTexture(texture);
+      geometry.dispose();
+    },
+    [texture, geometry],
+  );
+  return (
+    <mesh name="tribute-words" geometry={geometry}>
       <meshBasicMaterial map={texture} />
     </mesh>
   );
@@ -188,6 +265,7 @@ export function World() {
   const theme = useLocal((state) => state.theme);
   const still = useLocal((state) => state.comfort.reducedMotion);
   const themed = useMemo(() => decor(theme), [theme]);
+  const fireworks = LOOKS[theme].burstEvery < Infinity;
   useMusic();
   return (
     <>
@@ -197,12 +275,16 @@ export function World() {
       {SIGNS.map((label) => (
         <SignBoard key={label.key} label={label} />
       ))}
-      {ARTWORKS.map((art) => (
+      {artworks(theme).map((art) => (
         <FramedArt key={art.id} art={art} />
       ))}
+      {theme === "mlk" && TRIBUTE_BOARDS.map(([lines, options, boards]) => <TextBoards key={lines[0]} lines={lines} options={options} boards={boards} />)}
       <Mirror />
-      <Burst theme={theme} slot={0} still={still} />
-      {!still && <Burst theme={theme} slot={1} still={false} />}
+      <Toss />
+      <Seats />
+      <Race />
+      {fireworks && <Burst theme={theme} slot={0} still={still} />}
+      {fireworks && !still && <Burst theme={theme} slot={1} still={false} />}
       {theme === "newyear" && <Countdown still={still} />}
     </>
   );

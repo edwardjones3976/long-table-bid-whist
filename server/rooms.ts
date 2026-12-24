@@ -11,10 +11,13 @@ import {
   MAX_NAME_LENGTH,
   MAX_ROOM_MEMBERS,
   MAX_STRIKES,
+  MAX_TOSS_SPEED,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
   SEAT_HOLD_MS,
   TABLES,
+  TOSS_BAGS,
+  TOSS_FROM,
   WALKERS,
   type ErrorCode,
   type GameId,
@@ -30,6 +33,7 @@ import {
   type TableSnapshot,
   type TableStatus,
   type TableSummary,
+  type Toss,
   type Walker,
 } from "../shared/protocol";
 import { GAMES } from "./games/index";
@@ -55,9 +59,10 @@ interface Member {
   table: Table | null;
   pose: Pose | null;
   look: Look;
-  /** When recent look changes and gestures were allowed (Date.now() times), for their rate limits. */
+  /** When recent look changes, gestures and bag throws were allowed (Date.now() times), for their rate limits. */
   lookTimes: number[];
   gestureTimes: number[];
+  tossTimes: number[];
   hold: NodeJS.Timeout | null;
   /** Times this member was taken off a table for running out of time, and when their bench ends (Date.now() time). */
   // shortcut: kept on the member, so leaving and rejoining the room starts both afresh; key them by a stable identity if that is abused.
@@ -102,6 +107,7 @@ export const MAX_ROOMS = 500;
 const LOOK_RATE = { max: 5, ms: 10_000 };
 const MAX_LOOK_BYTES = 4096;
 const GESTURE_RATE = { max: 3, ms: 4_000 };
+const TOSS_RATE = { max: 6, ms: 4_000 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
@@ -120,6 +126,11 @@ function allow(times: number[], { max, ms }: { max: number; ms: number }): boole
 function cleanHead(head: unknown): Pose["head"] {
   if (!isRecord(head) || !finite(head.pitch) || !finite(head.yaw)) return undefined;
   return { pitch: clamp(head.pitch, -HEAD_TURN, HEAD_TURN), yaw: clamp(head.yaw, -HEAD_TURN, HEAD_TURN) };
+}
+
+/** Three finite numbers as a fresh point, or null. */
+function cleanPoint(point: unknown): Toss["from"] | null {
+  return isRecord(point) && finite(point.x) && finite(point.y) && finite(point.z) ? { x: point.x, y: point.y, z: point.z } : null;
 }
 
 function cleanHand(hand: unknown): Hand | null {
@@ -277,6 +288,7 @@ export class Rooms {
       look: isRecord(look) ? cleanLook(look) : STARTING_LOOKS[order % STARTING_LOOKS.length],
       lookTimes: [],
       gestureTimes: [],
+      tossTimes: [],
       hold: null,
       removals: 0,
       benchedUntil: 0,
@@ -587,6 +599,23 @@ export class Rooms {
     if (!allow(member.gestureTimes, GESTURE_RATE)) throw new Refusal("rate-limited", "Too many gestures; wait a moment");
     for (const other of member.room.members.values()) {
       if (other !== member && other.connected) this.emit(other.id, "gesture", { memberId: member.id, kind });
+    }
+  }
+
+  /** Shows a bag toss throw to everyone else in the room, never back to the sender; only numbers checked here are passed on. */
+  toss(memberId: string | undefined, payload: { round?: unknown; bag?: unknown; from?: unknown; v?: unknown }): void {
+    const member = this.need(memberId);
+    const { round, bag } = payload;
+    const from = cleanPoint(payload.from);
+    const v = cleanPoint(payload.v);
+    if (!finite(round) || !Number.isSafeInteger(round) || round < 0) throw new Refusal("bad-request", "Malformed request");
+    if (!finite(bag) || !Number.isInteger(bag) || bag < 0 || bag >= TOSS_BAGS || !from || !v) throw new Refusal("bad-request", "Malformed request");
+    const { x0, x1, y0, y1, z0, z1 } = TOSS_FROM;
+    const inYard = from.x >= x0 && from.x <= x1 && from.y >= y0 && from.y <= y1 && from.z >= z0 && from.z <= z1;
+    if (!inYard || Math.hypot(v.x, v.y, v.z) > MAX_TOSS_SPEED) throw new Refusal("bad-request", "Nobody can throw a bag like that");
+    if (!allow(member.tossTimes, TOSS_RATE)) throw new Refusal("rate-limited", "Too many throws; wait a moment");
+    for (const other of member.room.members.values()) {
+      if (other !== member && other.connected) this.emit(other.id, "toss", { memberId: member.id, round, bag, from, v });
     }
   }
 

@@ -11,7 +11,7 @@
  * under the status (marked ● and, in the last ten, ▲), and a screen reader hears "10 seconds left" once.
  *
  * Test hooks: table-picker, table-<table id>, table-panel, table-title,
- * tables-back, table-status, table-error, results, match-time, turn-clock, turn-alert,
+ * tables-back, table-status, table-error, my-score, results, match-time, turn-clock, turn-alert,
  * table-cards, trick, seat-<n>, card-<card id>, and every action button by its id.
  */
 import { useLayoutEffect, useRef } from "react";
@@ -21,7 +21,7 @@ import { local, useLocal } from "../state/local";
 import { useActiveTableId } from "../state/table";
 import { cardLabel } from "../ui/cards";
 import { useMatchTime, useTurnClock } from "./clock";
-import { clockText, HURRY_SECONDS, resultSummary, seatLines, STATUS_WORDS, tableWords } from "./helpers";
+import { clockText, HURRY_SECONDS, resultHeadline, seatLines, STATUS_WORDS, tableWords } from "./helpers";
 import { useTableActions } from "./useTableActions";
 
 /** The six tables to pick from: docked as the text panel, or inside the HUD menu (never both, so test ids stay unique). */
@@ -70,7 +70,7 @@ export function TablePanelDom() {
   if (!description) return <TablePicker />;
   const mine = clock && clock.seat === description.seats.find((seat) => seat.isYou)?.seat ? clock : null;
   const { tableCards } = description;
-  const result = resultSummary(description, phase);
+  const result = resultHeadline(description, phase);
   const words = tableWords(tableCards);
   const buttons = (
     <div className="buttons" role="group" aria-label="Actions">
@@ -102,16 +102,21 @@ export function TablePanelDom() {
           Problem: {error}
         </p>
       )}
+      {description.mine.length > 0 && (
+        <p data-testid="my-score">
+          <strong>{description.mine.join(". ")}</strong>
+        </p>
+      )}
       <div data-testid="table-status" aria-live="polite">
         {result && (
           <section className="winner" data-testid="results" aria-label="Results">
             <h3>Game over</h3>
-            <strong>{result.headline}</strong>
+            <strong>{result}</strong>
             {buttons}
           </section>
         )}
         <ul>
-          {description.statusLines.map((line, i) => line !== result?.headline && <li key={i}>{line}</li>)}
+          {description.statusLines.map((line, i) => line !== result && <li key={i}>{line}</li>)}
         </ul>
       </div>
       {elapsed !== null && (

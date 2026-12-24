@@ -147,6 +147,23 @@ export interface TableSnapshot {
   strikes?: [number, number, number, number];
 }
 
+/** Bags in a round of the yard's bag toss, and the fastest a throw may be, m/s. */
+export const TOSS_BAGS = 4;
+export const MAX_TOSS_SPEED = 12;
+/** Where a throw may start: inside the backyard, at a height a hand can be. */
+export const TOSS_FROM = { x0: -24, x1: 24, y0: 0, y1: 3, z0: -42, z1: -18 };
+
+/** One throw in the yard's bag toss. Its flight and its points follow from these numbers alone (client/src/world/bags.ts). */
+export interface Toss {
+  /** The round it belongs to: any whole number from 0 that the player's next round does not use again (its first throw's Date.now() here). */
+  round: number;
+  /** Which bag of the round, from 0. */
+  bag: number;
+  /** Where it leaves the hand, inside TOSS_FROM, and how fast, m/s. */
+  from: { x: number; y: number; z: number };
+  v: { x: number; y: number; z: number };
+}
+
 /** Sent as "poses" about ten times a second: where other members' avatars are. */
 export type Poses = Record<string, Pose>;
 
@@ -192,6 +209,8 @@ export interface ClientEvents {
   look: (payload: { look: unknown }, ack: (reply: Reply) => void) => void;
   /** Play a gesture for everyone else in the room. At most 3 in 4 seconds; unknown kinds are refused. */
   gesture: (payload: { kind: string }, ack: (reply: Reply) => void) => void;
+  /** Show my bag toss throw to everyone else in the room. At most 6 in 4 seconds; numbers outside the limits above are refused. */
+  toss: (payload: Toss, ack: (reply: Reply) => void) => void;
   /** Sit as a player (in `seat`, or the first open seat) or as the host. Only one table at a time. */
   "table:sit": (
     payload: { tableId: TableId; role: "player" | "host"; seat?: Seat },
@@ -227,6 +246,8 @@ export interface ServerEvents {
   poses: (poses: Poses) => void;
   /** Another member of the room played a gesture; never sent back to the one who played it. */
   gesture: (payload: { memberId: string; kind: GestureId }) => void;
+  /** Another member of the room threw a bag; never sent back to the one who threw it. */
+  toss: (payload: Toss & { memberId: string }) => void;
   /** A member changed their look (already cleaned): only that one look, since a room snapshot carries everyone's. */
   look: (payload: { memberId: string; look: Look }) => void;
 }

@@ -19,7 +19,9 @@
  *   leave          a small marker low beside my chair
  *   words          a board beyond the table, in the gap between the seat opposite and a neighbour;
  *                  seat plates (with the seconds left of the seat on the turn clock, and strikes); turn markers;
+ *                  my own plate, in gold on the felt to my right: my side's score, then my bid and tricks;
  *                  just left of the YOUR TURN arrow, my own seconds left and my strikes
+ *   the end        who won, over the table, with a fanfare and confetti (GameOver.tsx); the winners' plates turn gold
  *
  * One implementation serves every pointer: the handlers are R3F pointer events with pointer capture, which the
  * mouse and touch reach through R3F and each controller's grip and ray, and a tracked hand's pinch, reach through
@@ -139,7 +141,8 @@ import {
   type ZoneId,
 } from "./direct";
 import { useTurnClock } from "./clock";
-import { confirmButton, resultSummary, seatLines, strikeText, tableWords, wrap } from "./helpers";
+import { GameOver, GOLD } from "./GameOver";
+import { confirmButton, resultHeadline, seatLines, strikeText, tableWords, wrap } from "./helpers";
 import { hoverGate, INERT, Label, sourceOf } from "./Tables";
 import type { TableActions } from "./useTableActions";
 
@@ -160,6 +163,8 @@ const HURRY_MARK = new CircleGeometry(1, 3);
 const SURROUND = new SphereGeometry(30, 8, 6);
 
 const TOP = TABLE_HEIGHT + 0.004;
+/** A winner's plate at the end of the game. */
+const WON = { color: "#10131c", background: GOLD } as const;
 const STAGED_CARD = 0.07;
 const PILE_CARD = 0.09;
 const TRICK_CARD = 0.1;
@@ -678,16 +683,17 @@ function ZoneMark({ zone, lit, say, shown, wordAt, onTap }: { zone: Zone; lit: b
   );
 }
 
-/** Another seat's words at its side of the table, with its seconds left while it is on the turn clock. */
-function SeatPlate({ seat, at, uiScale }: { seat: SeatDescription; at: [number, number]; uiScale: number }) {
+/** Another seat's words at its side of the table, with its seconds left while it is on the turn clock; gold once it has `won` the game. */
+function SeatPlate({ seat, flat, won, at, uiScale }: { seat: SeatDescription; flat: boolean; won: boolean; at: [number, number]; uiScale: number }) {
   const clock = useTurnClock();
-  const lines = seatLines(seat, clock?.seat === seat.seat ? clock.seconds : null);
+  const lines = [...(won ? ["WINNER"] : []), ...seatLines(seat, clock?.seat === seat.seat ? clock.seconds : null)];
   // Four lines fit the plate as it always was; the seconds and a strike add lines, and the plate grows upward rather
   // than its words shrink, its foot where it always was, so it never sinks into the table.
   const height = 0.035 * Math.max(4, lines.length) * uiScale;
   return (
-    <group position={[at[0], TABLE_HEIGHT + 0.12 + (height - 0.14 * uiScale) / 2, at[1]]} rotation={[-0.3, 0, 0]}>
-      <Label lines={lines} box={[0.3 * uiScale, height]} options={{ fontPx: 48 }} />
+    // Opposite me it lies back on the felt (`flat`) once the game is over, where the sign over the middle (GameOver.tsx) does not hide it.
+    <group position={[at[0], flat ? standing(height) : TABLE_HEIGHT + 0.12 + (height - 0.14 * uiScale) / 2, at[1]]} rotation={[flat ? LEAN : -0.3, 0, 0]}>
+      <Label lines={lines} box={[0.3 * uiScale, height]} options={{ fontPx: 48, ...(won ? WON : null) }} />
       {seat.isTurn && (
         <mesh geometry={TURN_CONE} position={[0, Math.max(0.11, height / 2 + 0.035), 0]} rotation={[Math.PI, 0, 0]}>
           <meshBasicMaterial color="#ffd24a" />
@@ -698,8 +704,22 @@ function SeatPlate({ seat, at, uiScale }: { seat: SeatDescription; at: [number, 
 }
 
 /**
+ * My own plate, on the felt to my right where nothing else lies: my side's score first, larger than the words on
+ * anyone else's plate. Its left edge stays clear of the pucks and tokens at every text size.
+ */
+function MyPlate({ lines, won, frame, uiScale }: { lines: string[]; won: boolean; frame: Frame; uiScale: number }) {
+  const [width, height] = [0.32 * uiScale, (0.045 + 0.05 * lines.length) * uiScale];
+  const [x, z] = [0.33 + width / 2, -(frame.rim + 0.26)];
+  return (
+    <group name="my-plate" position={[x, standing(height), z]} rotation={[LEAN, -Math.atan2(x, -z), 0, "YXZ"]} userData={{ lines }}>
+      <Label lines={lines} box={[width, height]} options={{ fontPx: 72, color: GOLD, ...(won ? WON : null) }} inert />
+    </group>
+  );
+}
+
+/**
  * My seconds left while I am on the turn clock, which in the last ten turn red and change their dot for a triangle,
- * and above them my strikes once I have any (I have no plate of my own).
+ * and above them my strikes once I have any.
  */
 function MyClock({ seat, strikes, uiScale }: { seat: Seat; strikes: number; uiScale: number }) {
   const clock = useTurnClock();
@@ -759,7 +779,8 @@ export function AtTable({ spot, actions }: { spot: TableSpot; actions: TableActi
   const zones = useMemo(() => tableZones(description, frame), [description, frame]);
   const spread = useMemo(() => pruneSpread(description, staged), [description, staged]);
   const melds = useMemo(() => meldRows(description, frame), [description, frame]);
-  const result = resultSummary(description, phase);
+  const result = resultHeadline(description, phase);
+  const iWon = me !== null && description.winners.includes(me.seat);
   const pile = pileSpot(frame);
   const describe = (chosen: readonly string[]): TableDescription => describeNow(spot.id, chosen) ?? description;
 
@@ -1018,8 +1039,8 @@ export function AtTable({ spot, actions }: { spot: TableSpot; actions: TableActi
 
         {/* Words: a board at eye height beyond the table, in the gap between the player opposite and a neighbour,
             turned to me. Nothing hangs between my eyes and my hand or the table centre, and no player is behind it.
-            The result is shown instead when the game is over. */}
-        {!result && (
+            On a desktop the panel (TablePanelDom.tsx) opens with all of it when the game is over. */}
+        {(!result || xrActive) && (
           <Label
             lines={status}
             box={[0.9 * uiScale, 0.6 * uiScale]}
@@ -1081,6 +1102,7 @@ export function AtTable({ spot, actions }: { spot: TableSpot; actions: TableActi
             <MyClock seat={me.seat} strikes={me.strikes} uiScale={uiScale} />
           </group>
         )}
+        {me && description.mine.length > 0 && <MyPlate lines={[...(iWon ? ["YOU WON!"] : []), ...description.mine]} won={iWon} frame={frame} uiScale={uiScale} />}
         {notices.map((notice) => (
           <Label key={notice.id} lines={wrap(notice.text, 30)} box={[0.36 * uiScale, 0.08 * uiScale]} options={{ background: "#5a1010", fontPx: 48 }} position={notice.at} rotation={[-0.6, 0, 0]} />
         ))}
@@ -1186,7 +1208,7 @@ export function AtTable({ spot, actions }: { spot: TableSpot; actions: TableActi
         )}
 
         <CardBacks items={backs} />
-        {seats.map((seat) => (seat.isYou ? null : <SeatPlate key={seat.seat} seat={seat} at={toward(frame, seat.seat, 0.54)} uiScale={uiScale} />))}
+        {seats.map((seat) => (seat.isYou ? null : <SeatPlate key={seat.seat} seat={seat} flat={result !== null && Math.cos(frame.seatAngle(seat.seat)) < -0.5} won={description.winners.includes(seat.seat)} at={toward(frame, seat.seat, 0.54)} uiScale={uiScale} />))}
         {felt.plays.map((play) => {
           const [x, z] = toward(frame, play.seat, 0.2);
           return (
@@ -1229,14 +1251,7 @@ export function AtTable({ spot, actions }: { spot: TableSpot; actions: TableActi
           // Beyond the kitty, where nothing in front of it covers the words.
           <Label lines={[`Kitty: ${tableCards.kittyCount} cards`]} box={[0.3 * uiScale, 0.045 * uiScale]} position={[0, TABLE_HEIGHT + 0.03, -reach - 0.1]} rotation={[TOKEN_LEAN, 0, 0]} />
         )}
-        {/* Desktop uses the scrollable panel. In XR the result stays at the table. */}
-        {result && xrActive && (
-          <Label
-            lines={["GAME OVER", ...wrap(result.headline, 40), ...result.lines.flatMap((line) => wrap(line, 56))]}
-            box={[1.1 * uiScale, 0.5 * uiScale]}
-            position={[0, 1.55, -reach]}
-          />
-        )}
+        <GameOver phase={phase} headline={result} winners={description.winners} frame={frame} uiScale={uiScale} />
       </group>
     </FrameContext.Provider>
   );

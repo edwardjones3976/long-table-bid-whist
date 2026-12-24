@@ -28,6 +28,15 @@
   --b3: #9be7ff;
 }
 
+/* A day of service: a winter sunrise, and no fireworks. */
+.door[data-theme="mlk"] {
+  background: linear-gradient(180deg, #16294a 0%, #35588a 50%, #c98f5a 88%, #ecc886 100%);
+}
+
+.door[data-theme="mlk"] .burst {
+  display: none;
+}
+
 /* Fireworks: a ring of dots that grows and fades, three of them out of step. */
 .burst {
   position: absolute;

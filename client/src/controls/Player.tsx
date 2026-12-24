@@ -37,8 +37,9 @@ import { lookDraft } from "../avatar/draft";
 import { bodyYaw, poseToSend, type Tracked } from "../avatar/pose";
 import { local } from "../state/local";
 import { makeTextTexture, releaseTexture, textAspect } from "../ui/text";
+import { seatEye, sitSpotAt, type SitSpot } from "../world/chairs";
 import { ground, STEP_UP } from "../world/ground";
-import { EYE_HEIGHT_SEATED, EYE_HEIGHT_STANDING, spawn } from "../world/layout";
+import { EYE_HEIGHT_STANDING, spawn } from "../world/layout";
 import { activateAt, isInteractiveAt } from "./activate";
 import { cue } from "./feedback";
 import { aimSpace, ControllerHints, handSpace, Hands, noRaycast } from "./Hands";
@@ -53,10 +54,13 @@ import {
   DESK_GAIT,
   flick,
   headPose,
+  leaveChair,
   makeAim,
   makeBody,
   moveBody,
   nearestWalkable,
+  PULL_MAX,
+  pullOf,
   rigForHead,
   runLatch,
   smoothTurn,
@@ -67,6 +71,7 @@ import {
   teleportTarget,
   VR_GAIT,
   type BodyInput,
+  type Paddle,
   type Refused,
   type Walkable,
 } from "./motion";
@@ -77,6 +82,8 @@ export const CONTROLS_HELP: { device: string; action: string; input: string }[] 
   { device: "Keyboard", action: "Walk", input: "W A S D, or the arrow keys" },
   { device: "Keyboard", action: "Run", input: "Hold Shift" },
   { device: "Keyboard", action: "Jump (onto and over low things)", input: "Space" },
+  { device: "Keyboard", action: "Swim in the deep end of the pool", input: "The walking keys, in strokes; hold Shift to crawl. Climb out by the steps" },
+  { device: "Keyboard", action: "Stand up from a chair, sofa or lounger", input: "A walking key or Space, or press its Stand up sign" },
   { device: "Keyboard", action: "Turn", input: "Q / E (snap), or move the captured mouse" },
   { device: "Keyboard", action: "Teleport", input: "Hold T to aim at the floor, let go to go; Esc cancels" },
   { device: "Keyboard", action: "Press what the centre ring points at", input: "F or Enter" },
@@ -84,12 +91,14 @@ export const CONTROLS_HELP: { device: string; action: string; input: string }[] 
   { device: "Keyboard", action: "Play a gesture: wave, clap, laugh and more", input: "G opens the gestures, then 1 to 7; G or Esc closes them" },
   { device: "Keyboard", action: "Use the table panel (Menu > Settings > Text table panel; shown while a gamepad is connected)", input: "Tab to a button, Enter or Space to press" },
   { device: "Mouse", action: "Press in-world buttons", input: "Left click on them" },
+  { device: "Mouse", action: "Sit on a chair, sofa or lounger", input: "Click the pin over it; pins show within 5 m of you" },
   { device: "Mouse", action: "Carry a card", input: "Press on it, drag, and let go where it should go" },
   { device: "Mouse", action: "Look around", input: "Click empty scene to capture the mouse, Esc to release" },
   { device: "Mouse", action: "Press what the centre ring points at", input: "Left click while the mouse is captured" },
   { device: "Mouse", action: "Teleport", input: "Hold the right button to aim at the floor, let go to go" },
   { device: "Gamepad", action: "Walk", input: "Left stick" },
   { device: "Gamepad", action: "Run", input: "Click the left stick while walking; it lasts until the stick is back at rest" },
+  { device: "Gamepad", action: "Stand up from a chair, sofa or lounger", input: "Left stick, or X" },
   { device: "Gamepad", action: "Turn and look up / down", input: "Right stick (snap or smooth turn per settings)" },
   { device: "Gamepad", action: "Jump", input: "X (left button)" },
   { device: "Gamepad", action: "Teleport", input: "Hold the left trigger to aim, let go to go" },
@@ -103,19 +112,26 @@ export const CONTROLS_HELP: { device: string; action: string; input: string }[] 
   { device: "VR controllers", action: "Carry a card from a distance", input: "Hold the trigger on it; let go to place it or put it back" },
   { device: "VR controllers", action: "Walk (movement mode: Walk and teleport)", input: "Off-hand stick (the left one unless you swapped hands)" },
   { device: "VR controllers", action: "Run", input: "Click the walking stick while walking; it lasts until the stick is back at rest" },
+  { device: "VR controllers", action: "Swim in the deep end of the pool", input: "Pull your hands back through the water, one or both; the walking stick works too" },
+  { device: "VR controllers", action: "Sit on a chair, sofa or lounger", input: "Trigger on the pin over it; pins show within 5 m of you" },
+  { device: "VR controllers", action: "Stand up from a chair, sofa or lounger", input: "Walking stick (forward, with teleport only), the jump button, or trigger on its Stand up sign" },
   { device: "VR controllers", action: "Turn", input: "Main-hand stick left / right (snap or smooth per settings)" },
   { device: "VR controllers", action: "Teleport", input: "Main-hand stick forward to aim from that hand, let go to go" },
   { device: "VR controllers", action: "Teleport (movement mode: Teleport only)", input: "Either stick forward to aim from that hand, let go to go" },
   { device: "VR controllers", action: "Jump", input: "A (right controller; X on the left controller when the main hand is left)" },
   { device: "VR controllers", action: "Cancel: stop aiming, put back whatever either hand carries", input: "B (right controller)" },
-  { device: "VR controllers", action: "Open or close the VR menu (comfort settings, main hand, music, theme, leave, exit VR)", input: "X (left controller; A when the main hand is left), or point at the Menu button beside you" },
+  { device: "VR controllers", action: "Open or close the VR menu (comfort settings, main hand, music, theme, leave, exit VR)", input: "Menu button (left controller), or point at the Menu button beside you" },
   { device: "VR controllers", action: "Show or hide the hints by your left hand", input: "Y (left controller)" },
   { device: "VR controllers", action: "Change your look, or play a gesture", input: "VR menu: Your look, Gestures; or the Your look plaque by the foyer mirror" },
   { device: "VR controllers", action: "Seated at a table: turn only (no walking, running, jumping or teleporting)", input: "Main-hand stick left / right" },
   { device: "VR controllers", action: "Recentre the seated view", input: "Click either stick" },
   { device: "VR controllers", action: "Swap hands", input: "VR menu or Settings: main hand" },
   { device: "VR hands", action: "Point and press buttons and chairs (no walking)", input: "Point, pinch to press" },
+  { device: "VR hands", action: "Sit on a chair, and stand up again", input: "Point at its pin, or its Stand up sign, and pinch" },
   { device: "VR hands", action: "Open or close the VR menu", input: "Point at the Menu button beside you and pinch" },
+  { device: "VR controllers", action: "Bag toss", input: "Grip or trigger on the bags, swing, let go" },
+  { device: "Keyboard and mouse", action: "Bag toss", input: "Click the bags, hold the button for power, let go; a short click throws just far enough" },
+  { device: "Everyone", action: "Race on the lawn", input: "Stand on the start line for a second, run to the far line and back; the sign keeps your times" },
 ];
 
 /**
@@ -126,6 +142,9 @@ export const CONTROLS_HELP: { device: string; action: string; input: string }[] 
  * left a held card 0.19 m off the hand for a frame).
  */
 const RIG_PRIORITY = -60;
+
+/** The Menu button in the left controller's button list, as the WebXR input profiles register numbers it for Quest controllers. The right one has none. */
+const MENU_BUTTON = 7;
 
 /** Radians of look per pixel of mouse travel. */
 const MOUSE_LOOK = 0.0025;
@@ -141,6 +160,12 @@ const BLINK_OUT = 0.08;
 const BLINK_IN = 0.12;
 /** How long the landing ring stays at the arrival point. */
 const ARRIVE_TIME = 0.4;
+/** In a headset, how far the walking stick is pushed to stand up from a chair: more than the wobble of clicking it. */
+const STAND_PUSH = 0.5;
+/** A hand pulling back through the water at this share of PULL_MAX is felt and heard, at most once in STROKE_REST seconds. */
+const STRONG_PULL = 0.4;
+const STROKE_REST = 0.6;
+const HAND_NAMES = ["left", "right"] as const;
 
 /** Whether a walker could stand at (x, z) on ground level: where a seat is left, a test puts the player, or a trapped body is freed to. */
 const free: Walkable = (x, z) => standing(ground, x, z) !== null;
@@ -229,9 +254,13 @@ const makeRig = () => ({
   eye: EYE_HEIGHT_STANDING,
   pitch: 0,
   seat: null as Pose | null,
+  /** The chair, sofa or lounger the seat is on (world/chairs.ts), or null at a card table. */
+  chair: null as SitSpot | null,
+  /** The walking and jump controls have been at rest since I sat down: only then do they stand me up. */
+  rested: false,
   presenting: false,
   reseat: false,
-  input: { forward: 0, strafe: 0, turn: 0, run: false, ry: 0, jump: false, mayJump: false } as BodyInput & { turn: number },
+  input: { forward: 0, strafe: 0, turn: 0, run: false, ry: 0, jump: false, mayJump: false, strokes: false, pull: 0 } as BodyInput & { turn: number },
   turnStick: { armed: true },
   padStick: { armed: true },
   /** Each VR stick: held forward to aim a teleport. */
@@ -255,13 +284,16 @@ const makeRig = () => ({
   controllers: 0,
   /** The controller whose button started the jump in progress, for the landing buzz. */
   jumper: undefined as unknown,
+  /** Each hand in the water, and the seconds before another stroke is felt and heard. */
+  paddles: { left: { x: 0, z: 0, seen: false }, right: { x: 0, z: 0, seen: false } } as Record<"left" | "right", Paddle>,
+  strokeRest: 0,
   moveClick: false,
   stickClick: false,
   hintsButton: false,
   menuButton: false,
   cancelButton: false,
   sinceReport: 0,
-  /** In VR, the facing my body is sent with: it follows the head only once the head turns well away (avatar/pose.ts). */
+  /** In VR or on a chair, the facing my body is sent with: in VR it follows the head only once the head turns well away (avatar/pose.ts). */
   facing: null as number | null,
   fade: 0,
   /** The last frame's time step, seconds: tests read speeds per step of the game, not per tick of the wall clock. */
@@ -430,12 +462,14 @@ export function Player({ children }: { children?: ReactNode }) {
       // in a headset that happens in the dark, and the view fades back in over BLINK_IN.
       if (presenting) rig.dark = 1;
       if (!seated && rig.seat) {
-        // A step back from the seat, still facing where the head faces: the world is not swung round.
-        place(rig, { ...standUpPose(rig.seat, free, spawn), ry: headPose(rig.rig, rig.head).ry });
+        // A step back from the table, or off the front of a chair, still facing where the head faces: the world is not swung round.
+        place(rig, { ...(rig.chair ? leaveChair(ground, rig.seat, spawn) : standUpPose(rig.seat, free, spawn)), ry: headPose(rig.rig, rig.head).ry });
         rig.pitch = 0;
       }
       if (presenting && desk.locked) document.exitPointerLock();
       rig.seat = seated;
+      rig.chair = seated && sitSpotAt(seated);
+      rig.rested = false;
       rig.presenting = presenting;
       rig.reseat = seated !== null;
     }
@@ -444,6 +478,8 @@ export function Player({ children }: { children?: ReactNode }) {
     // ---- what the controls ask for ----
     let snap = desk.snap;
     desk.snap = 0;
+    /** The walking controls are pushed, whatever the movement mode does with them. */
+    let walking = false;
     if (presenting) {
       const hands = { left, right };
       const main = comfort.dominantHand;
@@ -467,6 +503,8 @@ export function Player({ children }: { children?: ReactNode }) {
       rig.run = runLatch(rig.run, moveClick && !rig.moveClick, input.forward !== 0 || input.strafe !== 0);
       input.run = rig.run;
       rig.pushed[off] = !walks && stickAim(rig.pushed[off], moveX, moveY);
+      // Where the stick aims, only a push far enough to aim gets up: a lighter one would leave the rest of it to start a teleport.
+      walking = walks ? Math.hypot(moveX, moveY) > STAND_PUSH : rig.pushed[off];
       // The main-hand stick turns left and right, and pushed forward it aims; while it aims it does not turn.
       rig.pushed[main] = stickAim(rig.pushed[main], turnX, turn?.yAxis ?? 0);
       // While the VR look panel is open it turns the preview figure instead (avatar/VrLook.tsx).
@@ -476,8 +514,8 @@ export function Player({ children }: { children?: ReactNode }) {
       wants.left = rig.pushed.left;
       wants.right = rig.pushed.right;
       wants.view = false;
-      // Jump is the main hand's lower face button, so a left-handed player's thumb is not taken off the walking stick;
-      // the menu is the other hand's. B and Y stay where they are.
+      // Jump is the main hand's lower face button, so a left-handed player's thumb is not taken off the walking stick.
+      // B, Y and the Menu button stay where they are.
       input.jump = (main === "right" ? right?.gamepad["a-button"] : left?.gamepad["x-button"])?.state === "pressed";
 
       if (sitting && (moveClick || turnClick) && !rig.stickClick) desk.recentre = true;
@@ -493,7 +531,7 @@ export function Player({ children }: { children?: ReactNode }) {
       const hintsButton = left?.gamepad["y-button"]?.state === "pressed";
       if (hintsButton && !rig.hintsButton) setHints((shown) => !shown);
       rig.hintsButton = hintsButton;
-      const menuButton = (main === "right" ? left?.gamepad["x-button"] : right?.gamepad["a-button"])?.state === "pressed";
+      const menuButton = left?.inputSource.gamepad?.buttons[MENU_BUTTON]?.pressed === true;
       if (menuButton && !rig.menuButton) local.set({ vrMenu: !local.getState().vrMenu });
       rig.menuButton = menuButton;
     } else {
@@ -501,6 +539,7 @@ export function Player({ children }: { children?: ReactNode }) {
       input.forward = clamp(held("KeyW", "ArrowUp") - held("KeyS", "ArrowDown") - desk.padY, 1);
       input.strafe = clamp(held("KeyD", "ArrowRight") - held("KeyA", "ArrowLeft") + desk.padX, 1);
       input.turn = comfort.snapTurn ? 0 : deadZone(desk.padTurn);
+      walking = input.forward !== 0 || input.strafe !== 0;
       input.run = held("ShiftLeft", "ShiftRight") === 1 || desk.padRun;
       input.jump = desk.keys.has("Space") || desk.padJump;
       if (comfort.snapTurn) snap += flick(desk.padTurn, rig.padStick);
@@ -512,6 +551,17 @@ export function Player({ children }: { children?: ReactNode }) {
     }
     desk.lookX = desk.lookY = 0;
 
+    // Walking or jumping gets up from a chair (a card table is left by its own button), once the control that was held on the way to it is let go.
+    if (rig.chair && seated) {
+      if (!walking && !input.jump) rig.rested = true;
+      else if (rig.rested && !vrMenu) {
+        // The next frame stands me up. The push that did it is not also the start of a teleport.
+        rig.rested = false;
+        rig.aim.armed.left = rig.aim.armed.right = rig.aim.armed.view = false;
+        local.set({ seated: null });
+      }
+    }
+
     if (desk.recentre) {
       desk.recentre = false;
       rig.reseat = rig.seat !== null;
@@ -521,9 +571,9 @@ export function Player({ children }: { children?: ReactNode }) {
     if (rig.reseat && rig.seat && (!presenting || camera.position.y !== 0)) {
       rig.reseat = false;
       rig.rig = rigForHead(rig.seat, rig.head);
-      rig.pitch = SEATED_PITCH;
+      rig.pitch = rig.chair ? 0 : SEATED_PITCH;
       // In VR the eyes go to seated height whether the person is really sitting or standing.
-      rig.y = presenting ? EYE_HEIGHT_SEATED - camera.position.y : 0;
+      rig.y = presenting ? seatEye(rig.chair) - camera.position.y : 0;
     }
 
     if (desk.warp) {
@@ -591,6 +641,23 @@ export function Player({ children }: { children?: ReactNode }) {
       if (!body.floating) rig.eye = presenting ? Math.min(2, Math.max(1, camera.position.y)) : EYE_HEIGHT_STANDING;
       input.ry = head.ry;
       input.mayJump = comfort.jump && !aiming && !vrMenu;
+      // Outside a headset a swimmer goes in strokes (evenly, with reduced motion); in one the hands do the stroking.
+      input.strokes = !presenting && !comfort.reducedMotion;
+      input.pull = 0;
+      rig.strokeRest = Math.max(0, rig.strokeRest - dt);
+      for (const name of HAND_NAMES) {
+        const space = handSpace[name];
+        // Only a hand under the water pulls: one brought forward over it, or not tracked, starts afresh.
+        const under = presenting && body.floating && space?.visible && space.parent && rig.y + handAt.setFromMatrixPosition(space.matrix).y < (ground.water(body.x, body.z) ?? -Infinity);
+        handAt.x -= rig.head.x;
+        handAt.z -= rig.head.z;
+        const pull = pullOf(rig.paddles[name], under ? handAt : null, rig.head.ry, delta);
+        input.pull += pull;
+        if (pull > PULL_MAX * STRONG_PULL && !rig.strokeRest) {
+          rig.strokeRest = STROKE_REST;
+          cue("stroke", (name === "left" ? left : right)?.inputSource);
+        }
+      }
       const wasJumping = body.jumped;
       const event = moveBody(body, input, dt, ground, presenting ? VR_GAIT : DESK_GAIT, rig.eye);
       moved = body.x !== head.x || body.z !== head.z;
@@ -617,7 +684,7 @@ export function Player({ children }: { children?: ReactNode }) {
       xrOrigin.updateMatrix();
     }
     if (!presenting) {
-      camera.position.set(rig.rig.x, rig.y + (sitting ? EYE_HEIGHT_SEATED : EYE_HEIGHT_STANDING), rig.rig.z);
+      camera.position.set(rig.rig.x, rig.y + (sitting ? seatEye(rig.chair) : EYE_HEIGHT_STANDING), rig.rig.z);
       camera.rotation.set(rig.pitch, rig.rig.ry, 0, "YXZ");
     }
 
@@ -638,9 +705,9 @@ export function Player({ children }: { children?: ReactNode }) {
     // Ten times a second, and twice as often in the air so the pose the room is sent is never more than 50 ms old in a jump.
     // shortcut: the room itself still passes on ten poses a second (App's tick, the server's relay), so others see a jump as
     // about seven eased steps, peaking a few centimetres low. Raise both rates if a jump ever looks steppy.
-    // In VR the body faces the way the seat does, or follows the head once it turns well away, and the head and hands go too.
+    // In VR, and on a chair or sofa anywhere, the body faces the way the seat does; in VR it otherwise follows the head once that turns well away, and the head and hands go too.
     const y = sitting ? 0 : body.y;
-    rig.facing = !presenting ? null : sitting ? rig.seat!.ry : bodyYaw(rig.facing, head.ry);
+    rig.facing = sitting && (presenting || rig.chair) ? rig.seat!.ry : presenting ? bodyYaw(rig.facing, head.ry) : null;
     // Seated, the others draw me in my chair whatever my head does, so my hands are measured from the seat too.
     const feet = sitting ? rig.seat! : head;
     // Seated, my real head and hands are not sent: over my sorted row of cards they would tell the table where a hidden card sat.

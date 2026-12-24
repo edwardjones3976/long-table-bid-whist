@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { artwork } from "../../client/src/world/art";
 import { doors, isWalkable, MIRROR, obstacles, pool, rooms, signs, TABLE_HEIGHT, TABLE_RADIUS, tableSpots } from "../../client/src/world/layout";
 import { GROOVES } from "../../client/src/world/Music";
-import { ARTWORKS, decor, footprint, labels, rng, structure, subtract, type Part } from "../../client/src/world/plan";
+import { ARTWORKS, artworks, decor, footprint, labels, rng, structure, subtract, type Part } from "../../client/src/world/plan";
 import { BURST_POINTS, burstDirections, burstFrame, burstPlan, countdownText, LOOKS } from "../../client/src/world/theme";
 
 const area = (r: { x0: number; z0: number; x1: number; z1: number }) => (r.x1 - r.x0) * (r.z1 - r.z0);
@@ -18,7 +18,7 @@ describe("world plan", () => {
 
   it("is the same every time and has only finite, positive-sized parts", () => {
     expect(structure()).toBe(structure());
-    for (const p of [...structure(), ...decor("july4"), ...decor("newyear")]) {
+    for (const p of [...structure(), ...decor("july4"), ...decor("newyear"), ...decor("mlk")]) {
       for (const n of [p.x, p.y, p.z, p.rx, p.ry, p.rz]) expect(Number.isFinite(n)).toBe(true);
       for (const n of [p.sx, p.sy, p.sz]) expect(n).toBeGreaterThan(0);
       expect(p.color).toMatch(/^#[0-9a-f]{6}$/);
@@ -91,6 +91,8 @@ describe("world plan", () => {
 
   it("hangs the two artworks on the gallery walls, clear of doors and signs", () => {
     expect(ARTWORKS.map((art) => art.id)).toEqual(["gathering", "rhythm"]);
+    expect(artworks("july4")).toBe(ARTWORKS);
+    expect(artworks("newyear")).toBe(ARTWORKS);
     for (const art of ARTWORKS) {
       expect(Math.abs(art.x)).toBeGreaterThan(7.7);
       for (const door of doors.filter((d) => d.wallAxis === "z" && Math.abs(d.x - art.x) < 1)) expect(Math.abs(door.z - art.z)).toBeGreaterThan(art.w / 2 + door.width / 2);
@@ -113,8 +115,13 @@ describe("celebration themes", () => {
     expect(count(newYear, (p) => p.shape === "ball" && p.mat === "lit")).toBeGreaterThanOrEqual(30);
     expect(count(newYear, (p) => p.shape === "box" && p.sz === 0.01 && p.sx === 0.06)).toBeGreaterThan(100);
     expect(count(july, (p) => p.shape === "ball" && p.mat === "lit")).toBe(0);
-    // Both: string lights over the patio and a coloured band on all six tables.
-    for (const parts of [july, newYear]) {
+    // Dr. King Day: doves, cloth and candles; nothing from the two parties.
+    const mlk = decor("mlk");
+    expect(decor("mlk")).toEqual(mlk);
+    expect(count(mlk, (p) => p.shape === "star")).toBe(0);
+    expect(count(mlk, (p) => p.shape === "ball" && p.mat === "lit")).toBe(8 * 6);
+    // All three: string lights over the patio and a coloured band on all six tables.
+    for (const parts of [july, newYear, mlk]) {
       expect(count(parts, (p) => p.mat === "glow" && p.shape === "ball" && p.z < -18)).toBe(60);
       expect(count(parts, (p) => p.shape === "cyl" && tableSpots.some((spot) => spot.x === p.x && spot.z === p.z))).toBe(6);
     }
@@ -122,9 +129,9 @@ describe("celebration themes", () => {
     for (const p of july) if (p.shape !== "cyl") expect(p.y - p.sy / 2).toBeGreaterThan(2.2);
   });
 
-  it("keeps every decoration out from in front of the foyer mirror, by day and by night", () => {
+  it("keeps every decoration out from in front of the foyer mirror, whatever the theme", () => {
     const normal = { x: Math.sin(MIRROR.ry), z: Math.cos(MIRROR.ry) };
-    for (const theme of ["july4", "newyear"] as const) {
+    for (const theme of ["july4", "newyear", "mlk"] as const) {
       for (const p of decor(theme)) {
         const ahead = (p.x - MIRROR.x) * normal.x + (p.z - MIRROR.z) * normal.z;
         const across = Math.abs((p.x - MIRROR.x) * normal.z - (p.z - MIRROR.z) * normal.x);
@@ -139,6 +146,10 @@ describe("celebration themes", () => {
     expect(LOOKS.july4.stars).toBe(false);
     expect(LOOKS.newyear.stars).toBe(true);
     expect(LOOKS.newyear.burstEvery).toBeLessThan(LOOKS.july4.burstEvery);
+    // A day of service: daylight of its own, and no fireworks.
+    expect(LOOKS.mlk.stars).toBe(false);
+    expect(LOOKS.mlk.skyTop).not.toBe(LOOKS.july4.skyTop);
+    expect(LOOKS.mlk.burstEvery).toBe(Infinity);
   });
 
   it("plans firework bursts deterministically, beyond the back fence", () => {
@@ -181,6 +192,7 @@ describe("gallery artwork", () => {
     expect(artwork("rhythm")).toEqual(artwork("rhythm"));
     expect(artwork("gathering")).not.toEqual(artwork("rhythm"));
     for (const op of [...artwork("gathering"), ...artwork("rhythm")]) {
+      if (op.kind === "path") throw new Error("these two are plain shapes");
       const xs = op.kind === "tri" ? [op.points[0], op.points[2], op.points[4]] : [op.x];
       const ys = op.kind === "tri" ? [op.points[1], op.points[3], op.points[5]] : [op.y];
       for (const n of [...xs, ...ys]) {

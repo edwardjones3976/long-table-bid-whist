@@ -197,7 +197,11 @@ npm run test:e2e           # builds first, then runs Playwright</code></pre>
 <tr><td>Teleport</td><td>Hold T or the right mouse button to aim, let go to go</td><td>Hold the left trigger, let go</td><td>Turn stick forward aims from that hand; in "Teleport only" the move stick forward does too. Let go to go</td></tr>
 <tr><td>Cards, piles and tokens</td><td>Press on one, drag it, let go over a drop zone</td><td>Bumpers step through cards and buttons, A presses</td><td>Grip (either hand) holds what the hand touches until you let go: over a drop zone it is placed, anywhere else it goes back. Trigger presses what the ray points at; held on a card, it brings the card to the hand</td></tr>
 <tr><td>Cancel</td><td>Esc</td><td>B</td><td>B: stops an aim and puts back what you carry</td></tr>
-<tr><td>Menu</td><td>The Menu button</td><td>Start</td><td>X: the VR menu (A if your main hand is left). Y: the hints by your wrist</td></tr>
+<tr><td>Menu</td><td>The Menu button</td><td>Start</td><td>Menu button on the left controller, or the Menu button beside you. Y: the hints by your wrist</td></tr>
+<tr><td>Sit on a chair, sofa or lounger</td><td>Click the pin over it (pins show within 5 m)</td><td>A on the pin</td><td>Trigger on the pin</td></tr>
+<tr><td>Stand up again</td><td colspan="3">Walk, jump, or press the Stand up sign</td></tr>
+<tr><td>Bag toss</td><td>Click the bags, hold the button for power, let go; a short click throws just far enough</td><td>A takes a bag, A throws it</td><td>Grip or trigger on the bags, swing, let go</td></tr>
+<tr><td>Swim</td><td>Walk keys; hold Shift for a crawl</td><td>Left stick</td><td>Pull your hands back through the water, or the walking stick</td></tr>
 <tr><td>Seated at a table</td><td colspan="3">No walking, running, jumping or teleporting; turning works. R, or a stick click in VR, lines the view up with the seat again</td></tr>
 </table></div>
 
@@ -205,7 +209,7 @@ npm run test:e2e           # builds first, then runs Playwright</code></pre>
 <ul>
 <li><strong>Walking.</strong> You are an upright body 0.3 m in radius. Speed eases up and down (walk 2.2 m/s and run 4 m/s on a desktop, 1.8 and 3.2 in VR). Anything up to 0.3 m high is stepped onto.</li>
 <li><strong>Jumping.</strong> A jump rises about 0.85 m and lasts about 0.7 s, one per press. You land on flat tops up to about 0.8 m (benches, sofas, the pool steps) and clear low things; counters, the grill, the music booth and card tables stay out of reach. The take-off speed carries, so a running jump goes farther, and the stick only steers a little in the air. A press up to 0.1 s before landing, or up to 0.1 s after walking off an edge, still jumps.</li>
-<li><strong>The pool.</strong> In the deep end you float with your eyes 0.25 m above the water, at half speed, and cannot jump out: swim to the shallow end and walk out up the steps. Going in makes a splash.</li>
+<li><strong>The pool.</strong> In the deep end you float with your eyes 0.25 m above the water, at half speed, and cannot jump out: swim to the shallow end and walk out up the steps. Each stroke adds a glide that the water slows again, up to 3 m/s in all; running while you swim is a faster crawl. Going in makes a splash.</li>
 <li><strong>Teleport.</strong> It lands only on ground-level surfaces (the floor, or what you could step onto from it), within 7 m and with no wall between. Otherwise the aim turns red with its word, Too far, Blocked or Too deep, and letting go does nothing.</li>
 <li><strong>Other things.</strong> Other players are never solid. Card tables, their chairs and the dealer stands always block.</li>
 </ul>
@@ -214,7 +218,7 @@ npm run test:e2e           # builds first, then runs Playwright</code></pre>
 <p>Open <strong>Menu</strong>, then <strong>Settings</strong>. Values are saved in the browser (<code>localStorage</code>) and survive reloads.</p>
 <table>
 <tr><th>Setting</th><th>Default</th><th>Notes</th></tr>
-<tr><td>Party theme</td><td>Fourth of July</td><td>or New Year's Eve</td></tr>
+<tr><td>Party theme</td><td>Fourth of July</td><td>or New Year's Eve, or Martin Luther King Jr. Day</td></tr>
 <tr><td>Movement mode (VR)</td><td>Walk and teleport</td><td>or Teleport only</td></tr>
 <tr><td>Snap turn</td><td>on</td><td>The angle is 30 degrees; there is no control to change it. Turn off for smooth turning.</td></tr>
 <tr><td>Comfort vignette while moving</td><td>on</td><td>Darkens the edges of the view while walking, smooth turning or in the air in VR; not drawn outside VR.</td></tr>
@@ -225,9 +229,9 @@ npm run test:e2e           # builds first, then runs Playwright</code></pre>
 <tr><td>Reduce motion</td><td>follows the browser's reduced-motion setting at first run</td><td>Freezes the fireworks to one still burst and makes the New Year clock show hours and minutes only. At the table, cards go to their places at once instead of gliding, and a card taken with the trigger is in the hand at once.</td></tr>
 <tr><td>Show others as simple shapes</td><td>off</td><td>Draws the other people as plain rounded shapes in their own colours: calmer to look at, and lighter for a slow device.</td></tr>
 <tr><td>Hide gestures</td><td>off</td><td>The others' gestures do not play on my screen.</td></tr>
-<tr><td>Reactions at the table</td><td>on</td><td>At the end of each hand the others at my table clap, grin, shrug or laugh. Off: they stay still.</td></tr>
+<tr><td>Reactions at the table</td><td>on</td><td>At the end of each hand the others at my table clap, grin, shrug or laugh, and during play the bots ham it up: a flex when they cut a trick, a hand to their own face when their lead is cut, a gasp at a nil or when spades break. Off: they stay still.</td></tr>
 <tr><td>Text and button size</td><td>100%</td><td>80% to 160%; scales the page and the in-world panels.</td></tr>
-<tr><td>Music, Music volume</td><td>on, 50%</td><td>Music starts after your first tap or key press, and is louder near the music booth.</td></tr>
+<tr><td>Music, Music volume</td><td>on, 50%</td><td>Music starts after your first tap or key press, and is louder near the music booth. One track plays at a time: a change of theme fades the old one out before the new one begins.</td></tr>
 </table>
 <ul>
 <li><strong>Seated.</strong> There is no seated-mode switch. You are seated whenever you sit at a table: walking is locked, turning still works, and in VR your eyes go to seated height.</li>
@@ -240,21 +244,23 @@ npm run test:e2e           # builds first, then runs Playwright</code></pre>
 <p>A house 48 m by 36 m with a backyard 48 m by 24 m behind it. You start in the foyer.</p>
 <table>
 <tr><th>Area</th><th>What is there</th></tr>
-<tr><td>Foyer, Central Gallery</td><td>Entrance with a welcome sign; the gallery has benches, seating nooks and two framed artworks.</td></tr>
+<tr><td>Foyer, Central Gallery</td><td>Entrance with a welcome sign; the gallery has benches, seating nooks and two framed artworks, which change with the theme.</td></tr>
 <tr><td>Tonk Lounge (west, front)</td><td>Tonk Tables 1 and 2, a sofa, lamps, a bookshelf wall.</td></tr>
 <tr><td>Spades Lounge (west, back)</td><td>Spades Tables 1 and 2.</td></tr>
 <tr><td>Bid Whist Lounge (east, front)</td><td>Bid Whist Tables 1 and 2, a sideboard with lamps.</td></tr>
 <tr><td>Communal Kitchen (east, back)</td><td>Potluck counter with covered dishes, stools, kitchen counter, pantry, a round family table.</td></tr>
-<tr><td>Cookout Patio</td><td>Grill with a smoker barrel, prep table, picnic table, string lights.</td></tr>
+<tr><td>Cookout Patio</td><td>Two lit grills with food that browns and is turned by their cooks, a prep table, a picnic table with guests eating at it, string lights.</td></tr>
 <tr><td>Backyard Lounge</td><td>Two sofas with low tables and pouffes.</td></tr>
 <tr><td>Music and Dance Corner</td><td>Music booth, speaker towers, a chequered dance floor.</td></tr>
-<tr><td>Pool</td><td>Steps and shallow end can be walked into; the deep end cannot. Loungers and umbrellas.</td></tr>
-<tr><td>Lawn-Toss Lawn</td><td>Two toss boards with bean bags.</td></tr>
+<tr><td>Pool</td><td>Steps and shallow end can be walked into; you swim in the deep end. Loungers and umbrellas.</td></tr>
+<tr><td>Lawn-Toss Lawn</td><td>Two toss boards with a guest at each, a stand of bags for you and a sign with the score; a race lane with a start line and a sign that keeps your best time against the two guests who race there.</td></tr>
 </table>
 <ul>
 <li><strong>Six tables</strong> are the same in every room: Tonk Table 1 and 2, Spades Table 1 and 2, Bid Whist Table 1 and 2. Each is round with four seats (partners opposite) and a corner for the standing host. Each has a status board overhead that turns to face the viewer and a marker post with the table's label. Walk within 3 m, or pick a table from the list, to see its panel.</li>
 <li><strong>Collision.</strong> Walls, the fence and the furniture block walking; low flat tops can be jumped onto (section 5). You can walk into the pool and float in its deep end. Every room has at least two doorways.</li>
-<li><strong>Two themes</strong>, switched in Settings. <em>Fourth of July</em>: daytime sky, bunting, star lanterns, a slower fireworks show. <em>New Year's Eve</em>: night sky with stars, streamers, balloon clusters, warm lights, a faster fireworks show and a clock counting down to your local midnight. The layout is identical in both.</li>
+<li><strong>The party.</strong> More than twenty guests are in the yard: cooking, eating at the picnic table, dancing, swimming, tossing bags, racing, talking and strolling on moving legs. Every page works out where each guest is from the clock, so everyone sees the same party and nothing about it is sent. The guests come with the walkers (the server's <code>WALKERS</code>); at 0 the yard is empty and nothing cooks on the grills.</li>
+<li><strong>Seats.</strong> Every bench, sofa, stool, pouffe and lounger can be sat on, by its pin. A seat a guest or a player is on shows no pin.</li>
+<li><strong>Three themes</strong>, switched in Settings. <em>Fourth of July</em>: daytime sky, bunting, star lanterns, a slower fireworks show. <em>New Year's Eve</em>: night sky with stars, streamers, balloon clusters, warm lights, a faster fireworks show and a clock counting down to your local midnight. <em>Martin Luther King Jr. Day</em>: soft morning light, lanterns, doves, candles, a day-of-service board, and six pictures of Dr. King and the movement: his portrait in the foyer, two in the gallery and three in the kitchen, each with a plate that gives the event and its date. The layout is identical in all three.</li>
 </ul>
 
 <h2 id="avatars">7. Avatars</h2>
@@ -290,8 +296,10 @@ npm run test:e2e           # builds first, then runs Playwright</code></pre>
 <li><strong>Detail.</strong> Full detail within about 8 m and a lighter figure beyond (a half-metre band keeps it from flickering). Out of view and out of the foyer mirror's reflection a figure holds still; beyond 15 m too (posed once, so a far seated player still sits), but a gesture still plays: a wave from the backyard reads across the house. With "Show others as simple shapes" everyone is drawn as plain shapes. Every figure has a thin dark outline at any distance. Name plates float at staggered heights a whole plate apart (at a table opposite seats, all below the table's board; standing, four levels), so neighbours' plates do not cover each other, and a standing person's plate grows up to twice its size with distance past 8 m so the name still reads. Plates are drawn in their exact colours, untouched by the scene's tone mapping. Seated figures sit forward on their chair, knees under the table top. A seated VR player's real head and hands are not sent or drawn.</li>
 <li><strong>Faces.</strong> A soft smile at rest; brows that lift in every gesture and reaction, a head shake included; a laugh that opens wide; a moment of happy surprise as a Boston celebration starts. Under a cap, bucket hat, fedora, crown hat or beanie, long locs, box braids, long hair and a ponytail still hang below the edge, the ends of short locs, cornrows and knots show below it, and an afro puffs out below it (all but the fedora sit up on an afro to make room); under any other head covering all hair tucks away. A cochlear-implant processor's coil sits on the hair, not under it.</li>
 <li><strong>Clothes.</strong> A top always sits outside what is worn under it. Seated, a top's hem lies on the lap, and a skirt or dress is drawn up onto the seat rather than through the chair. The card slap brings one card back down with the hand.</li>
-<li><strong>Moving.</strong> People walk, run, tuck their knees in a jump, and float in the deep end. A VR player's head turns and their hands follow their controllers or tracked hands.</li>
+<li><strong>Moving.</strong> People walk, run, tuck their knees in a jump, and swim in the deep end. A VR player's head turns and their hands follow their controllers or tracked hands.</li>
 <li><strong>At a table.</strong> People sit in their seat, holding a fan of card backs (as many cards as their public hand count at your table, five at other tables). At your table they glance at whoever has the turn and lean in when they play. Cards in hand are only ever backs.</li>
+<li><strong>My score and the end of a game.</strong> My side's score is on a gold plate on the felt to my right, larger than the words on the other plates. When a game ends everyone at the table hears a fanfare, sees who won in large words over the table and confetti over the winners' places (none with Reduce motion), and the bots celebrate.</li>
+<li><strong>My hands in VR.</strong> Each controller is drawn as a hand in my own skin tone: open when free, a fist when holding.</li>
 <li><strong>Not solid.</strong> Avatars never block walking and are ignored by clicks and pointer rays.</li>
 </ul>
 
@@ -308,10 +316,10 @@ npm run test:e2e           # builds first, then runs Playwright</code></pre>
 </ul>
 
 <h2 id="design">8. Original design decisions and the feel of the house</h2>
-<p><strong>Everything is made in this project.</strong> All visuals are procedural geometry (boxes, cylinders, balls, cones) and canvas-drawn art. The two gallery artworks are generated from fixed seeds in <code>client/src/world/art.ts</code>: abstract shapes, no figures, faces, text or copied images. The music is an original WebAudio groove written in code (<code>client/src/world/Music.ts</code>), one feel per theme (about 92 beats a minute with a swing for the day, 112 for the night). Fonts are the system fonts. The client folder holds no images, audio files or fonts; its only assets are two small controller-profile files so the app does not fetch models from a CDN. No third-party art, audio, fonts or brand marks are used.</p>
+<p><strong>Everything is made in this project.</strong> All visuals are procedural geometry (boxes, cylinders, balls, cones) and canvas-drawn art. The two gallery artworks are generated from fixed seeds in <code>client/src/world/art.ts</code>: abstract shapes, no figures, faces, text or copied images. The six pictures for Martin Luther King Jr. Day are drawn in code too (<code>client/src/world/tribute.ts</code>), not traced from any photograph, and quote none of his words. The music is an original WebAudio groove written in code (<code>client/src/world/Music.ts</code>), one feel per theme (about 92 beats a minute with a swing for the day, 112 for the night, 76 for Martin Luther King Jr. Day). Fonts are the system fonts. The client folder holds no images, audio files or fonts; its only assets are two small controller-profile files so the app does not fetch models from a CDN. No third-party art, audio, fonts or brand marks are used.</p>
 <p><strong>What the spaces are meant to evoke.</strong> The aim is the feel of a family gathering and a house party, described only by what is built:</p>
 <ul>
-<li>A cookout patio with a grill and smoker barrel, picnic table and string lights.</li>
+<li>A cookout patio with two lit grills, a picnic table and string lights.</li>
 <li>A potluck kitchen where "everybody brought something": a counter lined with covered dishes, and a round family table.</li>
 <li>A music corner with a booth, speakers and a dance floor.</li>
 <li>Card-table lounges, one for each of Tonk, Spades and Bid Whist, with sofas, lamps and shelves, so the games sit alongside the rest of the party rather than apart from it.</li>
@@ -327,7 +335,7 @@ npm run test:e2e           # builds first, then runs Playwright</code></pre>
 <tr><td>"Bid Whist Plus" (Zynga; package net.peakgames.bidwhist)</td><td>Online partnership play, choice of rule type and final point, private or invite-only tables, friends and chat, coins and bets.</td><td>Private tables by invite, and a selectable target score.</td><td>Coins, betting, chat.</td></tr>
 <tr><td>"Play Tonk : Tunk Card Game" (Artoon Games; package com.multiplayertonk)</td><td>Real-time multiplayer, spreads (sets and sequences), hitting on spreads, Knock and No Knock modes, voice chat, chips, mini-games.</td><td>Knocking as a table option.</td><td>Chips, mini-games, voice chat.</td></tr>
 </table>
-<p><strong>In-VR menu.</strong> Inside a headset the 2D overlay is hidden, so a menu travels with you: press X on the left controller (A on the right one when your main hand is left), or point at (or pinch) the small Menu button beside you. It shows the connection state and room code and offers your look, gestures, movement (walk and teleport, or teleport only), turning (snap or smooth), main hand (which stick walks and which turns, and which hand jumps), vignette, music, theme, leave table, leave room and exit VR. Leave table and New game ignore a press made within half a second of pressing a different button, so a double press cannot land on them.</p>
+<p><strong>In-VR menu.</strong> Inside a headset the 2D overlay is hidden, so a menu travels with you: press the Menu button on the left controller, or point at (or pinch) the small Menu button beside you. It shows the connection state and room code and offers your look, gestures, movement (walk and teleport, or teleport only), turning (snap or smooth), main hand (which stick walks and which turns, and which hand jumps), vignette, music, theme, leave table, leave room and exit VR. Leave table and New game ignore a press made within half a second of pressing a different button, so a double press cannot land on them.</p>
 <p><strong>How this app differs:</strong> a walkable 3D mansion with physical tables, WebXR support, an optional human dealer/host, no currency, no accounts and no ads.</p>
 
 <h2 id="tests">10. Tests and known limits</h2>
@@ -336,7 +344,7 @@ npm run test:e2e           # builds first, then runs Playwright</code></pre>
 <tr><td><code>tests/server</code> (Vitest)</td><td>Rules for each game: deals, house-rule validation, bidding, tricks, melds, scoring, game end, input purity, per-seat views, bots playing whole games. Sockets: creating and joining rooms, the 32-member cap, rate limiting, poses, seating, manager-only start, action ids and stale revisions, full games with and without bots, reconnecting, bot takeover after the hold, the turn clock (strikes, the once-a-match spare, removal at three, the bench, strikes starting again each match, a won trick ending a timed-out turn), serving the built client. Looks, gestures and a VR player's head and hands: cleaning, limits, the look kept through a resume and a look change leaving a running table alone.</td></tr>
 <tr><td><code>tests/avatar</code> (Vitest)</td><td>The look catalog and <code>cleanLook</code>, starting looks and Shuffle; the figure builder at every option and detail, its triangle budgets (also on 2,000 random looks) and geometry kept and freed; hair, head coverings and accessories; motion, reaching for VR hands, reactions at the end of a hand; the look editor and its keyboard and screen-reader behaviour; the VR draft, the gesture picker and comfort switches; look storage in the browser.</td></tr>
 <tr><td><code>tests/client</code> (Vitest)</td><td>Table buttons and house-rule cycling for each game, reticle and gamepad activation, movement and collision maths, teleport, snap turn, the entry screen and saved settings, the net store (resume, token, offline), the HTML table panel, the world plan, themes, art, music patterns, the mansion layout, and the turn and match clock helpers.</td></tr>
-<tr><td><code>tests/e2e</code> (Playwright)</td><td>Real browser pages against a real server: four seated pages and a host play each game to the results; room entry and wrong code; reconnect after a reload; a bot taking over a left seat; movement, teleport, theme switch and the Enter VR button; a browser with no WebXR; a tour of the house in both themes; cards dragged with a real mouse at the 3D table with the text panel off; walking, running, jumping onto and off a bench, the pool and teleport refusals with the real keyboard; a look set in the editor reaching another page, changing live, waving and turning into simple shapes, my own figure only in the mirror's reflection, a table of four seated people holding card backs, and in an emulated headset the look panel saving a look another page draws and the gesture wheel's wave; and an emulated headset with two controllers (section 11 lists what those tests cover); and the turn clock against a server with two-second turns: countdowns, strikes, removal, the bench and the match clock seen across the room.</td></tr>
+<tr><td><code>tests/e2e</code> (Playwright)</td><td>Real browser pages against a real server: four seated pages and a host play each game to the results; room entry and wrong code; reconnect after a reload; a bot taking over a left seat; movement, teleport, theme switch and the Enter VR button; a browser with no WebXR; a tour of the house in every theme; the yard full of guests, sitting on a free seat and walking off it, a bag thrown and seen by a second page, and the pictures of Martin Luther King Jr. Day; cards dragged with a real mouse at the 3D table with the text panel off; walking, running, jumping onto and off a bench, the pool and teleport refusals with the real keyboard; a look set in the editor reaching another page, changing live, waving and turning into simple shapes, my own figure only in the mirror's reflection, a table of four seated people holding card backs, and in an emulated headset the look panel saving a look another page draws and the gesture wheel's wave; and an emulated headset with two controllers (section 11 lists what those tests cover); and the turn clock against a server with two-second turns: countdowns, strikes, removal, the bench and the match clock seen across the room.</td></tr>
 <tr><td>Other folders under <code>tests/</code></td><td>Suites for the legacy prototype (and deploy and governance checks). <code>npm test</code> runs them too. Not described here.</td></tr>
 </table>
 
@@ -348,9 +356,9 @@ npm run test:e2e           # builds first, then runs Playwright</code></pre>
 <li>A person has <code>TURN_SECONDS</code> (default 45) per decision, then a bot plays it and they get a strike (section 4). Removals and the bench are kept on the room member, so leaving the room and joining again escapes the bench. A silent drop (no close from the browser) is noticed within 15 seconds.</li>
 <li>Rooms live in server memory and vanish when the server restarts.</li>
 <li>The music has not been listened to by a person.</li>
-<li>Bots are basic. Each bot move comes 1.5 s after the last change, and 3 s after a finished trick, so players can follow every bot card; <code>BOT_DELAY_MS</code> (0 to 10000) sets the gap (the trick pause is twice it), and 0 makes bots instant. Each room has three walker bots for the demo; <code>WALKERS</code> (0 to 3) sets how many, and the browser tests run with none except the bots test.</li>
+<li>Bots are basic. Each bot move comes 1.5 s after the last change, and 3 s after a finished trick, so players can follow every bot card; <code>BOT_DELAY_MS</code> (0 to 10000) sets the gap (the trick pause is twice it), and 0 makes bots instant. Each room has three walker bots for the demo; <code>WALKERS</code> (0 to 3) sets how many, and the browser tests run with none except the bots and party tests.</li>
 <li>No review yet by a different AI provider.</li>
-<li>Last run on 2026-11-20, on software graphics, with the instant Leave room: <code>npm run typecheck</code> clean, <code>npm test</code> 718 of 719 passed (1 skipped), <code>npm run test:e2e</code> 42 of 44 passed (once). The two that failed (<code>avatars.e2e.ts</code> the emulated-headset gesture wheel, and <code>body.e2e.ts</code> walk and run speed) are timing checks on the renderer; they failed the same way with the previous store on this machine, and the gesture wheel's desktop twin passed. The emulated-headset tests were not repeated three times on this run. The suite descriptions above come from the test names.</li>
+<li>Last run on 2026-12-24, on software graphics: <code>npm run typecheck</code> clean, <code>npm test</code> 853 of 853 passed, <code>npm run test:e2e</code> 55 of 55 passed (once). Nothing here ran on a real headset. The suite descriptions above come from the test names.</li>
 </ul>
 
 <h2 id="headset">11. Checks to do in a real headset</h2>
@@ -377,7 +385,7 @@ npm run test:e2e           # builds first, then runs Playwright</code></pre>
 
 <h3>Moving</h3>
 <ol start="15">
-<li>Leave the table (X, then Leave table). Push the left stick forward. <em>You walk the way you are looking, starting smoothly; the edges of the view darken while you move.</em></li>
+<li>Leave the table (the Menu button on the left controller, then Leave table). Push the left stick forward. <em>You walk the way you are looking, starting smoothly; the edges of the view darken while you move.</em></li>
 <li>While walking, click the left stick. <em>You run. Letting the stick back to rest ends the run.</em></li>
 <li>Take a real step forward, then walk into the foyer bench. <em>You stop with your head (not the middle of your play space) against the bench.</em> Keep pushing and press A. <em>You jump onto the seat and stay at its height, with a buzz in the right hand on landing.</em> Later, take a real step into a wall. <em>The view stops at the wall and never goes through it.</em></li>
 <li>Walk off the front of the bench. <em>You drop back to the floor.</em></li>
@@ -389,7 +397,7 @@ npm run test:e2e           # builds first, then runs Playwright</code></pre>
 </ol>
 
 <h3>Comfort settings</h3>
-<p>X opens the VR menu. Press a setting with either hand's trigger; press each one again afterwards to put it back.</p>
+<p>The Menu button on the left controller opens the VR menu. Press a setting with either hand's trigger; press each one again afterwards to put it back.</p>
 <ol start="24">
 <li>Vignette off. <em>Walking and smooth turning no longer darken the edges.</em></li>
 <li>Turn: smooth. <em>The right stick turns smoothly.</em> Turn: snap. <em>It turns in 30-degree steps, one per push.</em></li>
@@ -408,12 +416,23 @@ npm run test:e2e           # builds first, then runs Playwright</code></pre>
 <h3>Looks, gestures and the mirror</h3>
 <p>These need a second person in the room, on a desktop or another headset, to watch.</p>
 <ol start="32">
-<li>Standing, press X, then Your look. Using only the right hand, step through a field with Next and Previous, change tab, and press Save. <em>The panel is at arm's length below eye level, every button is easy to hit, and the other person sees the new look at once.</em> Do it again with only the left hand.</li>
-<li>Seated at a table, open Your look. <em>Every row of the panel, Save included, is in front of the table's edge and none is hidden in the table.</em> Press X and Your look again while editing. <em>Your changes are still there.</em></li>
-<li>Press X, Gestures, then each of the seven. <em>The other person sees each one play, and the buttons wait about 2 seconds between gestures.</em></li>
+<li>Standing, press the Menu button on the left controller, then Your look. Using only the right hand, step through a field with Next and Previous, change tab, and press Save. <em>The panel is at arm's length below eye level, every button is easy to hit, and the other person sees the new look at once.</em> Do it again with only the left hand.</li>
+<li>Seated at a table, open Your look. <em>Every row of the panel, Save included, is in front of the table's edge and none is hidden in the table.</em> Press Menu and Your look again while editing. <em>Your changes are still there.</em></li>
+<li>Press Menu, Gestures, then each of the seven. <em>The other person sees each one play, and the buttons wait about 2 seconds between gestures.</em></li>
 <li>Walk to the foyer mirror and press the "Your look" plaque beside it. <em>The panel opens; the reflection shows the look being edited as you change it.</em></li>
 <li>Stand in front of the mirror, turn your head and move your hands. <em>Your reflection's head turns and its hands follow yours, without lag you notice. Nothing of your own body is in your direct view.</em> Note whether the frame rate drops in front of the mirror.</li>
 <li>Ask the other person, standing near you, to turn their head and move their hands. <em>Their figure's head and hands follow, smoothly.</em> Then ask them to sit and do the same. <em>Seated, their figure keeps its scripted pose (the fan in the left hand, a glance to whoever has the turn, a lean to play): a seated player's real head and hands are not sent, because a hand over their sorted row of face-down cards would show where a hidden card sat.</em></li>
+</ol>
+
+<h3>The backyard, seats and themes</h3>
+<ol start="38">
+<li>Press the Menu button on the left controller. <em>The VR menu opens; X does not open it.</em> If the headset's browser keeps that button for itself, the Menu button beside you opens it.</li>
+<li>Look over the whole yard from the back door, then stand by the picnic table. <em>The picture stays smooth.</em> Note any drop in frame rate.</li>
+<li>Take a bag from the stand with the grip, swing and let go. <em>It leaves the hand the way you swung, and a natural swing reaches the far board.</em></li>
+<li>Walk down the pool steps to the deep end and pull both hands back. <em>You glide forward, and reaching forward again does not push you back.</em></li>
+<li>Pull the trigger on a pin over a sofa, look around, then walk. <em>You sit at seated height facing the way the sofa does, and stand up in front of it.</em></li>
+<li>Stand on the start line of the race lane for a second, run to the far line and back. <em>The sign shows your time.</em></li>
+<li>Change the theme twice while the music plays. <em>One track at a time, with a short fade between them.</em></li>
 </ol>
 
 <h3>What the automated tests already cover</h3>
@@ -428,7 +447,7 @@ npm run test:e2e           # builds first, then runs Playwright</code></pre>
 <li>Every hover, grab, place, refuse and landing cue, and every buzz sent to the emulator, goes to the hand that acted, never the other.</li>
 <li>Walking (about 1.8 m/s, no jumps in position), running (about 3.2 m/s) and stopping; the body stopping against the bench at the head's place after a real step; a jump onto the bench that stays at 0.45 m and peaks between 0.8 and 0.9 m; walking off it to the floor.</li>
 <li>Teleport aimed by the turn stick and landing on the mark; a wall refusing; the quarter-second pause before the next aim; B ending an aim; Teleport only making the move stick aim and stopping walking; jumping off; vibration off; a seat where no movement control moves the player while turning and recentring still work.</li>
-<li>Pressing with either hand: the ready, start and bid tokens by either trigger; the VR menu opened and closed by either trigger and by X, and its Move, Jumping and Vibration buttons by either trigger; with tracked hands in place of the controllers, the menu and its Turn button by either hand's pinch.</li>
+<li>Pressing with either hand: the ready, start and bid tokens by either trigger; the VR menu opened and closed by either trigger and by the Menu button, and its Move, Jumping and Vibration buttons by either trigger; with tracked hands in place of the controllers, the menu and its Turn button by either hand's pinch.</li>
 </ul>
 
 <h3>What only a headset can show</h3>

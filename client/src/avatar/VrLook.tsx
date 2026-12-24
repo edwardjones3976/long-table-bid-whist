@@ -101,7 +101,7 @@ function Preview({ look, zoom, turn }: { look: Look; zoom: Zoom; turn: RefObject
     const built = figure.current;
     if (!built) return;
     const calm = local.getState().comfort.reducedMotion;
-    animate({ t: clock.elapsedTime, m, seed: 0, gait: { phase: 0, speed: 0 }, tuck: 0, floating: false, seated: null, act: null, calm }, rig);
+    animate({ t: clock.elapsedTime, m, seed: 0, gait: { phase: 0, speed: 0 }, tuck: 0, floating: false, lie: 0, seated: null, act: null, calm }, rig);
     applyRig(built, rig);
     built.face.setBlink(calm ? 0 : blinkAt(0, clock.elapsedTime));
   });

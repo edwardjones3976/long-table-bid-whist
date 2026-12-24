@@ -27,6 +27,7 @@ import {
   STILL,
   stepAir,
   stepGait,
+  stepLie,
   tuckOf,
   type Act,
   type Air,
@@ -60,18 +61,11 @@ function posedLook(look: Look, over: Partial<Scene>, detail: Detail = "simple"):
 }
 const DT = 1 / 60;
 
-const scene = (over: Partial<Scene> = {}): Scene => ({
-  t: 1,
-  m,
-  seed: 7,
-  gait: { phase: 0, speed: 0 },
-  tuck: 0,
-  floating: false,
-  seated: null,
-  act: null,
-  calm: false,
-  ...over,
-});
+/** A swimmer lies as they do once settled, unless told. */
+const scene = (over: Partial<Scene> = {}): Scene => {
+  const made = { t: 1, m, seed: 7, gait: { phase: 0, speed: 0 }, tuck: 0, floating: false, lie: 0, seated: null, act: null, calm: false, ...over };
+  return over.lie === undefined ? { ...made, lie: stepLie(0, made, Infinity) } : made;
+};
 
 /** A figure (simple unless asked) standing at the origin facing -Z, posed by the rig. */
 function posed(rig: Rig, detail: Detail = "simple"): Figure {
@@ -156,6 +150,82 @@ describe("moving", () => {
     expect(a.joints.upperArmL[0]).not.toBeCloseTo(b.joints.upperArmL[0], 2);
     // Reduce motion: no bob.
     expect(animate(scene({ floating: true, calm: true, t: 1 }), newRig()).lift).toBe(animate(scene({ floating: true, calm: true, t: 2.3 }), newRig()).lift);
+  });
+
+  it("swims at every speed without an arm ever jumping, and looks where a headset's wearer looks", () => {
+    const at = (speed: number, phase: number, act: Scene["act"] = null) => pose({ floating: true, calm: true, gait: { phase, speed }, act });
+    // Nor at any moment of a gesture, wherever in it the stroke begins again.
+    for (const kind of ["clap", "shrug", "wave", "shake", "slap"] as const) {
+      for (let ms = 0; ms <= ACT_MS[kind]; ms += 20) {
+        for (const turn of [0, Math.PI]) {
+          for (const hand of ["handL", "handR"] as const) {
+            const step = where(at(1, turn + 2 * Math.PI - 0.01, { kind, ms }), hand).distanceTo(where(at(1, turn + 0.01, { kind, ms }), hand));
+            expect(step, `${kind} ${ms} ${hand}`).toBeLessThan(0.04);
+          }
+        }
+      }
+    }
+    for (let speed = 0.25; speed <= 0.7; speed += 0.025) {
+      const last = { handL: where(at(speed, 2 * Math.PI - 0.02), "handL"), handR: where(at(speed, 2 * Math.PI - 0.02), "handR") };
+      for (let phase = 0; phase < 2 * Math.PI; phase += 0.02) {
+        const figure = at(speed, phase);
+        for (const hand of ["handL", "handR"] as const) {
+          const now = where(figure, hand);
+          expect(now.distanceTo(last[hand]), `${hand} ${speed.toFixed(3)} ${phase.toFixed(2)}`).toBeLessThan(0.04);
+          last[hand] = now;
+        }
+        figure.dispose();
+      }
+    }
+    // Even the shortest gesture reaches its full pose, and treading water is no different from standing.
+    const arm = (over: Partial<Scene>) => animate(scene({ calm: true, act: { kind: "slap", ms: 450 }, ...over }), newRig()).joints.upperArmR[0];
+    for (const speed of [0, 1]) expect(arm({ floating: true, gait: { phase: 1, speed } }), String(speed)).toBeCloseTo(arm({}), 5);
+    for (const speed of [0, 0.45, 1]) {
+      const { joints } = animate(scene({ floating: true, calm: true, gait: { phase: 0, speed }, head: { pitch: -0.2, yaw: 0 } }), newRig());
+      expect(joints.pelvis[0] + joints.torso[0] + joints.head[0], String(speed)).toBeCloseTo(-0.2, 0);
+    }
+  });
+
+  it("lies down to swim and comes upright over several frames, whatever the speed, a gesture or the shallow end does", () => {
+    const standing = animate(scene({ calm: true, act: { kind: "slap", ms: 450 } }), newRig()).joints.upperArmR[0];
+    // Frame by frame as the app does it: off at 0.5 s, still at 4 s, off again at 5 s, and at `out` into the shallow end.
+    const swim = (acts: [kind: Act, at: number][] = [], out = 8, look = LOOK) => {
+      const m = measure(look);
+      const figure = buildFigure(look, "simple");
+      const played = acts.map(([kind, at]) => ({ memberId: "a", kind, at }));
+      let [gait, lie]: [Gait, number] = [{ phase: 0, speed: 0 }, 0];
+      let last: { tilt: number; hands: Vector3[]; act: Scene["act"] } | null = null;
+      for (let i = 0; i < (out + 0.5) * 60; i += 1) {
+        const t = i / 60;
+        gait = stepGait(gait, (t < 0.5 || (t > 4 && t < 5) ? 0 : 1.8) * DT, DT, m);
+        const act = actNow("a", t * 1000, played);
+        const now = scene({ t, m, calm: true, floating: t < out, gait, act });
+        lie = stepLie(lie, now, DT);
+        const rig = animate({ ...now, lie }, newRig());
+        applyRig(figure, rig);
+        const hands = [where(figure, "handL"), where(figure, "handR")];
+        const tilt = rig.joints.pelvis[0];
+        const label = `${look.build} ${look.height}, out at ${out.toFixed(2)}, ${JSON.stringify(acts)} ${t.toFixed(2)} s`;
+        if (last) expect(Math.abs(tilt - last.tilt), label).toBeLessThan(0.16);
+        // A gesture that cuts another off takes the arms over at once, in the water as on land.
+        const cut = last?.act && act && act.ms < last.act.ms;
+        if (last && !cut) hands.forEach((hand, side) => expect(hand.distanceTo(last!.hands[side]), label).toBeLessThan(0.26));
+        // Even the shortest gesture reaches its full pose.
+        if (act?.kind === "slap" && Math.abs(act.ms - 450) < 1) expect(rig.joints.upperArmR[0], label).toBeCloseTo(standing, 2);
+        last = { tilt, hands, act };
+      }
+      figure.dispose();
+    };
+    swim();
+    // At every moment of a stroke, whichever arm is overhead.
+    for (const look of [LOOK, ...EXTREMES]) for (let out = 2; out <= 3.2; out += 0.05) swim([], out, look);
+    // From rest into the start, in full swim, over the stop and over the next start; then each one cut off by a wave.
+    for (const kind of ["wave", "clap", "slap", "boston"] as const) {
+      for (const at of [300, 600, 2000, 3700, 4700]) {
+        swim([[kind, at]]);
+        swim([[kind, at], ["wave", at + 700]]);
+      }
+    }
   });
 
   it("floats with the head over the water and the paddling hands at the surface, for every height", () => {
