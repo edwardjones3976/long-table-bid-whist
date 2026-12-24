@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { standardDeck, type Card } from "../../shared/cards";
 import { shuffled } from "../../server/shuffle";
+import { chooseAction } from "../../server/games/bidwhist-bot";
 import {
   DEFAULT_OPTIONS,
   RuleError,
@@ -262,6 +263,44 @@ describe("views", () => {
     expect(viewFor(state, 2).hand).toEqual(state.hands[2]);
     expect(JSON.stringify(viewFor(state, null))).not.toMatch(/"(clubs|diamonds|hearts|spades|joker)-/);
     expect(viewFor(state, null)).toMatchObject({ handCounts: [12, 12, 12, 12], kittyCount: 6 });
+  });
+});
+
+describe("bot", () => {
+  /** What the bot in seat 0 does with this hand. `trick` lists the plays so far; the last one came from seat 3. */
+  function move(phase: "kitty" | "play", c: Partial<Contract>, hand: string[], ...trick: string[]): Action {
+    const state: State = {
+      ...newMatch(deck()),
+      phase,
+      turn: 0,
+      kitty: [],
+      contract: contract(c),
+      hands: [hand.map(card), [], [], []],
+      trick: trick.map((id, i) => ({ seat: (4 - trick.length + i) as Seat, card: card(id) })),
+    };
+    return chooseAction(viewFor(state, 0));
+  }
+  const played = (cardId: string): Action => ({ type: "play", cardId });
+
+  it("knows that in a low hand the 2 is strong and the king is weak", () => {
+    expect(move("play", { direction: "low" }, ["hearts-13", "hearts-2"])).toEqual(played("hearts-2"));
+    expect(move("play", { direction: "high" }, ["hearts-13", "hearts-2"])).toEqual(played("hearts-13"));
+  });
+
+  it("leaves a book its partner is winning, and takes one from the other side as cheaply as it can", () => {
+    const hand = ["hearts-14", "hearts-10", "hearts-3"];
+    expect(move("play", {}, hand, "hearts-13", "hearts-4")).toEqual(played("hearts-3"));
+    expect(move("play", {}, hand, "hearts-4", "hearts-9")).toEqual(played("hearts-10"));
+    expect(move("play", {}, hand, "hearts-4", "joker-big")).toEqual(played("hearts-3"));
+  });
+
+  it("takes a book that a no-trump joker led, and throws no-trump jokers away first", () => {
+    const noTrump = { noTrump: true, trump: null };
+    expect(move("play", noTrump, ["hearts-14", "clubs-5", "joker-big"], "joker-little")).toEqual(played("clubs-5"));
+    const hand = ["joker-big", "joker-little", ...[2, 3, 4, 5, 9, 10, 11, 12, 13, 14].map((rank) => "clubs-" + rank)];
+    expect(move("kitty", noTrump, hand)).toMatchObject({
+      cardIds: expect.arrayContaining(["joker-big", "joker-little", "clubs-2", "clubs-3", "clubs-4", "clubs-5"]),
+    });
   });
 });
 

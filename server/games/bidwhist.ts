@@ -189,7 +189,7 @@ function suitOf(card: Card, contract: Contract): Suit | "joker" {
 }
 
 /** In no-trump a joker has no suit, so the first non-joker sets the led suit. */
-function ledSuit(trick: readonly Play[], contract: Contract): Suit | null {
+export function ledSuit(trick: readonly Play[], contract: Contract): Suit | null {
   for (const play of trick) {
     const suit = suitOf(play.card, contract);
     if (suit !== "joker") return suit;
@@ -206,7 +206,7 @@ export function legalCards(state: State, seat: Seat): Card[] {
   return following.length ? following : [...hand];
 }
 
-function strength(card: Card, contract: Contract, led: Suit | null): number {
+export function strength(card: Card, contract: Contract, led: Suit | null): number {
   const suit = suitOf(card, contract);
   if (suit === "joker" || (suit !== led && suit !== contract.trump)) return -1;
   // Low: ace is best, then 2 up through king as the weakest.
