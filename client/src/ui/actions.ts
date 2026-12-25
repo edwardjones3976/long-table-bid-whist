@@ -9,7 +9,7 @@
  * What is allowed always comes from the server's own `view.legal`.
  */
 import type { Card, Suit } from "../../../shared/cards";
-import { TABLES, type GameId, type Seat, type TableId, type TableSnapshot, type TableSummary } from "../../../shared/protocol";
+import { TABLES, type GameId, type GameView, type Seat, type TableId, type TableSnapshot, type TableSummary } from "../../../shared/protocol";
 import {
   DEFAULT_OPTIONS as BID_WHIST_DEFAULTS,
   type Bid,
@@ -98,6 +98,10 @@ export interface TableDescription {
   buttons: TableButton[];
   tableCards: TableCards;
   seats: SeatDescription[];
+  /** My own plate: my side's score against theirs, then how my hand is going. Empty without a match or a seat. */
+  mine: string[];
+  /** The seats that won the match; empty until it is over. */
+  winners: Seat[];
   /** Whether I am at this table, and as what. */
   role: "player" | "host" | "visitor";
 }
@@ -115,6 +119,7 @@ const yesNo = (value: unknown): string => (value ? "yes" : "no");
 const allowed = (value: unknown): string => (value ? "allowed" : "not allowed");
 const signed = (value: number): string => (value > 0 ? `+${value}` : String(value));
 const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? "" : "s"}`;
+const sides = (scores: readonly number[], you: Seat): string => `Us ${scores[you % 2]}, them ${scores[1 - (you % 2)]}`;
 const list = (items: readonly string[]): string =>
   items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 
@@ -175,6 +180,8 @@ interface Play {
   selectable: string[];
   limit: number;
   notes: string[];
+  /** My score, then my hand so far; asked for only when I have a seat. */
+  mine: (you: Seat) => string[];
   cards: Partial<TableCards>;
 }
 
@@ -274,6 +281,7 @@ function bidWhist(view: BidWhistView, ctx: Context): Play {
     selectable,
     limit,
     notes: SEATS.map((seat) => bids.get(seat) ?? ""),
+    mine: (you) => [sides(view.scores, you), booksWon ? `Books: ${sides(booksWon, you).toLowerCase()}` : (bids.get(you) ?? "")],
     cards: { kittyCount: view.kittyCount },
   };
 }
@@ -318,18 +326,12 @@ function spades(view: SpadesView, ctx: Context): Play {
     selectable = legal.cardIds;
     buttons.push(playButton(ctx, legal.cardIds));
   }
-  return {
-    lines,
-    buttons,
-    selectable,
-    limit: 1,
-    notes: SEATS.map((seat) => {
-      const bid = view.bids[seat];
-      if (bid === null) return "";
-      return `${bid === 0 ? "Bid nil" : `Bid ${bid}`}, won ${view.tricks[seat]}`;
-    }),
-    cards: {},
-  };
+  const notes = SEATS.map((seat) => {
+    const bid = view.bids[seat];
+    if (bid === null) return "";
+    return `${bid === 0 ? "Bid nil" : `Bid ${bid}`}, won ${view.tricks[seat]}`;
+  });
+  return { lines, buttons, selectable, limit: 1, notes, mine: (you) => [sides(view.scores, you), notes[you]], cards: {} };
 }
 
 function tonkResult(view: TonkView, names: string[]): string[] {
@@ -407,6 +409,7 @@ function tonk(view: TonkView, ctx: Context): Play {
     selectable,
     limit: 1,
     notes: SEATS.map((seat) => `Score ${view.scores[seat]}`),
+    mine: (you) => [`You ${view.scores[you]}`, `Play to ${view.options.target}`],
     cards: {
       melds: view.melds.map((meld, index) => ({ index, seat: meld.seat, name: ctx.names[meld.seat], kind: meld.kind, cards: meld.cards })),
       discardTop: top,
@@ -419,6 +422,12 @@ function tonk(view: TonkView, ctx: Context): Play {
 function houseRules(game: GameId, options: object): string {
   const values = options as Record<string, unknown>;
   return `House rules: ${OPTION_SPECS[game].map((spec) => `${spec.label}: ${spec.say(values[spec.key])}`).join("; ")}.`;
+}
+
+/** The seats that won the match: one team's two, or in Tonk everyone level at the top. */
+export function matchWinners(view: GameView): Seat[] {
+  if ("winners" in view) return view.winners;
+  return view.winner === null ? [] : ([view.winner, view.winner + 2] as Seat[]);
 }
 
 export function describeTable(input: TableInput): TableDescription {
@@ -624,6 +633,8 @@ export function describeTable(input: TableInput): TableDescription {
         strikes: snapshot?.strikes?.[seat] ?? 0,
       };
     }),
+    mine: play && you !== null ? play.mine(you).filter(Boolean) : [],
+    winners: view ? matchWinners(view) : [],
     role,
   };
 }

@@ -6,6 +6,10 @@
  * useMusic() (called by World) starts playing only after the first tap or key
  * press, follows the local store's music switch, volume and theme, and places
  * the sound at the music booth so it gets louder as you walk toward it.
+ *
+ * One track plays at a time (musicPlayer): a change of theme fades the old groove
+ * right out, and only then does the new one begin, from its first bar. Steps a busy
+ * or sleeping page missed are left out, never played late on top of the current ones.
  */
 import { useEffect } from "react";
 import { local, type Theme } from "../state/local";
@@ -21,6 +25,8 @@ export interface Groove {
   hat: number[];
   /** Steps on which the chord is struck. */
   stabs: number[];
+  /** Steps each chord is held, like an organ's; left out, it is a short stab. */
+  hold?: number;
   /** Semitones above the bar's root, or null for a rest. */
   bass: (number | null)[];
   /** Four bars: the bass root and the chord, as MIDI notes. */
@@ -62,6 +68,23 @@ export const GROOVES: Record<Theme, Groove> = {
       { root: 40, chord: [62, 64, 69, 71] },
     ],
   },
+  // A quiet morning: held organ chords, a slow bass and hardly any drum.
+  mlk: {
+    bpm: 76,
+    swing: 0,
+    kick: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    snap: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    hat: [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0],
+    stabs: [0],
+    hold: 16,
+    bass: [0, _, _, _, _, _, 7, _, 12, _, _, _, _, _, 7, _],
+    bars: [
+      { root: 44, chord: [60, 63, 68, 70] },
+      { root: 37, chord: [60, 65, 68, 72] },
+      { root: 41, chord: [60, 63, 67, 68] },
+      { root: 39, chord: [58, 63, 65, 68] },
+    ],
+  },
 };
 
 const hertz = (midi: number) => 440 * 2 ** ((midi - 69) / 12);
@@ -93,6 +116,18 @@ function note(
   source.stop(at + length + 0.05);
 }
 
+/** A note held at one level like an organ pipe, with a soft start and end. */
+function hold(context: AudioContext, out: AudioNode, at: number, length: number, level: number, source: OscillatorNode): void {
+  const gain = context.createGain();
+  gain.gain.setValueAtTime(0, at);
+  gain.gain.linearRampToValueAtTime(level, at + 0.12);
+  gain.gain.setValueAtTime(level, at + length);
+  gain.gain.linearRampToValueAtTime(0, at + length + 0.3);
+  source.connect(gain).connect(out);
+  source.start(at);
+  source.stop(at + length + 0.35);
+}
+
 function playStep(context: AudioContext, out: AudioNode, noise: AudioBuffer, groove: Groove, step: number, at: number, stepLength: number): void {
   const i = step % 16;
   const bar = groove.bars[Math.floor(step / 16) % groove.bars.length];
@@ -115,10 +150,56 @@ function playStep(context: AudioContext, out: AudioNode, noise: AudioBuffer, gro
   if (groove.snap[i]) note(context, out, at, 0.12, 0.3, hiss(), { type: "bandpass", frequency: 1800 });
   if (groove.hat[i]) note(context, out, at, 0.05, 0.12, hiss(), { type: "highpass", frequency: 7000 });
   const bass = groove.bass[i];
-  if (bass !== null) note(context, out, at, stepLength * 1.8, 0.5, tone("triangle", hertz(bar.root + bass)), { type: "lowpass", frequency: 500 });
+  if (bass !== null) note(context, out, at, stepLength * (groove.hold ? 6 : 1.8), 0.5, tone("triangle", hertz(bar.root + bass)), { type: "lowpass", frequency: 500 });
   if (groove.stabs.includes(i)) {
-    for (const midi of bar.chord) note(context, out, at, stepLength * 2.5, 0.07, tone("triangle", hertz(midi)), { type: "lowpass", frequency: 1400 });
+    for (const midi of bar.chord) {
+      if (groove.hold) {
+        // Two pipes to a key: the note and, softer, its octave.
+        hold(context, out, at, stepLength * groove.hold, 0.055, tone("sine", hertz(midi)));
+        hold(context, out, at, stepLength * groove.hold, 0.02, tone("sine", hertz(midi + 12)));
+      } else note(context, out, at, stepLength * 2.5, 0.07, tone("triangle", hertz(midi)), { type: "lowpass", frequency: 1400 });
+    }
   }
+}
+
+/** Seconds for a track to fade out; the next one begins as it reaches silence. */
+export const FADE_S = 0.5;
+
+/** Plays one groove at a time into `out`. Call pump often; it queues a quarter of a second ahead of the clock. */
+export function musicPlayer(context: AudioContext, out: AudioNode, noise: AudioBuffer): { pump(theme: Theme): void; stop(): void } {
+  let track: { theme: Theme; level: GainNode } | null = null;
+  let step = 0;
+  let nextAt = 0;
+  const stop = () => {
+    if (!track) return;
+    // Notes already queued go through this track's own level, so they go quiet with it.
+    const { gain } = track.level;
+    gain.setValueAtTime(gain.value, context.currentTime);
+    gain.linearRampToValueAtTime(0, context.currentTime + FADE_S);
+    track = null;
+  };
+  const pump = (theme: Theme) => {
+    const now = context.currentTime;
+    const groove = GROOVES[theme];
+    const stepLength = 60 / groove.bpm / 4;
+    if (track?.theme !== theme) {
+      stop();
+      const level = context.createGain();
+      level.connect(out);
+      track = { theme, level };
+      step = 0;
+      nextAt = now + FADE_S;
+    }
+    const missed = Math.max(0, Math.ceil((now - nextAt) / stepLength));
+    step = (step + missed) % 64;
+    nextAt += missed * stepLength;
+    while (nextAt < now + 0.25) {
+      playStep(context, track!.level, noise, groove, step, nextAt + (step % 2 ? groove.swing * stepLength : 0), stepLength);
+      step = (step + 1) % 64;
+      nextAt += stepLength;
+    }
+  };
+  return { pump, stop };
 }
 
 export function useMusic(): void {
@@ -127,31 +208,20 @@ export function useMusic(): void {
     const booth = obstacles.find((o) => o.kind === "dj-booth")!.rect;
     let context: AudioContext | null = null;
     let master: GainNode | null = null;
-    let noise: AudioBuffer | null = null;
+    let player: ReturnType<typeof musicPlayer> | null = null;
     let timer: ReturnType<typeof setInterval> | null = null;
-    let step = 0;
-    let nextAt = 0;
     let woken = false;
 
-    const pump = () => {
-      if (!context || !master || !noise) return;
-      const groove = GROOVES[local.getState().theme];
-      const stepLength = 60 / groove.bpm / 4;
-      // Schedule a little ahead of the clock so timer jitter is not heard.
-      while (nextAt < context.currentTime + 0.25) {
-        playStep(context, master, noise, groove, step, nextAt + (step % 2 ? groove.swing * stepLength : 0), stepLength);
-        step = (step + 1) % 64;
-        nextAt += stepLength;
-      }
-    };
-
     const apply = () => {
-      const { comfort, playerPose } = local.getState();
+      const { comfort, playerPose, xrActive } = local.getState();
       if (!woken) return;
-      if (!comfort.music) {
-        if (timer) clearInterval(timer);
+      // A page in the background is quiet, so two tabs of the game never play over each other; a headset's page may be behind others.
+      if (!comfort.music || (document.hidden && !xrActive)) {
+        if (!timer) return;
+        clearInterval(timer);
         timer = null;
-        void context?.suspend();
+        player?.stop();
+        setTimeout(() => void (timer || context?.state !== "running" || context.suspend()), FADE_S * 1000);
         return;
       }
       if (!context) {
@@ -165,9 +235,10 @@ export function useMusic(): void {
         panner.positionY.value = 1.2;
         panner.positionZ.value = (booth.z0 + booth.z1) / 2;
         master.connect(panner).connect(context.destination);
-        noise = context.createBuffer(1, context.sampleRate / 4, context.sampleRate);
+        const noise = context.createBuffer(1, context.sampleRate / 4, context.sampleRate);
         const samples = noise.getChannelData(0);
         for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+        player = musicPlayer(context, master, noise);
       }
       master!.gain.value = comfort.musicVolume * 0.6;
       if (playerPose) {
@@ -188,8 +259,7 @@ export function useMusic(): void {
       }
       if (!timer) {
         void context.resume();
-        nextAt = context.currentTime + 0.1;
-        timer = setInterval(pump, 100);
+        timer = setInterval(() => player!.pump(local.getState().theme), 100);
       }
     };
 
@@ -200,12 +270,14 @@ export function useMusic(): void {
     };
     window.addEventListener("pointerdown", wake);
     window.addEventListener("keydown", wake);
+    document.addEventListener("visibilitychange", apply);
     const unsubscribe = local.subscribe(apply);
     // Joining the room was already a tap, so the music can usually start at once.
     if (navigator.userActivation?.hasBeenActive) wake();
     return () => {
       window.removeEventListener("pointerdown", wake);
       window.removeEventListener("keydown", wake);
+      document.removeEventListener("visibilitychange", apply);
       unsubscribe();
       if (timer) clearInterval(timer);
       void context?.close();

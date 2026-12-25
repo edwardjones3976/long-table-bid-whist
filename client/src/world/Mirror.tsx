@@ -23,13 +23,14 @@ import { lookDraft, shownLook, useLookDraft } from "../avatar/draft";
 import { buildFigure, type Figure } from "../avatar/figure";
 import { ME, myGestures } from "../avatar/gestures";
 import { measure } from "../avatar/measure";
-import { actNow, animate, blinkAt, isFloating, newRig, seedOf, stepAir, stepGait, tuckOf } from "../avatar/motion";
+import { actNow, animate, blinkAt, isFloating, newRig, seedOf, stepAir, stepGait, stepLie, tuckOf } from "../avatar/motion";
 import { applyRig } from "../avatar/pose";
 import { desk } from "../controls/input";
 import { noRaycast } from "../controls/Hands";
 import { local, useLocal } from "../state/local";
 import { myLook, useMyLook } from "../state/look";
 import { Pressable } from "../tableui/Tables";
+import { sitSpotAt } from "./chairs";
 import { MIRROR } from "./layout";
 
 /** A camera layer of its own: the reflection's camera sees it, the main camera (and XR's eye layers 1 and 2) do not. */
@@ -78,7 +79,7 @@ function Self({ reflecting }: { reflecting: { current: boolean } }) {
   const m = useMemo(() => measure(look), [look]);
   const holder = useRef<Group>(null);
   const figure = useRef<Figure | null>(null);
-  const st = useRef({ gait: { phase: 0, speed: 0 }, air: { ground: 0, settled: 0 }, rig: newRig(), seed: seedOf(ME), mouth: "", x: 0, z: 0 });
+  const st = useRef({ gait: { phase: 0, speed: 0 }, air: { ground: 0, settled: 0 }, lie: 0, rig: newRig(), seed: seedOf(ME), mouth: "", x: 0, z: 0 });
 
   useEffect(() => {
     const built = buildFigure(look, "near");
@@ -111,6 +112,10 @@ function Self({ reflecting }: { reflecting: { current: boolean } }) {
     group.position.set(pose.x, y, pose.z);
     group.rotation.y = pose.ry;
     const t = clock.elapsedTime;
+    const chair = sitSpotAt(pose);
+    const floating = isFloating(pose.x, pose.z, y);
+    const act = actNow(ME, Date.now(), myGestures);
+    s.lie = stepLie(s.lie, { floating, act, gait: s.gait }, dt);
     const rig = animate(
       {
         t,
@@ -118,9 +123,10 @@ function Self({ reflecting }: { reflecting: { current: boolean } }) {
         seed: s.seed,
         gait: s.gait,
         tuck: tuckOf(s.air, y),
-        floating: isFloating(pose.x, pose.z, y),
-        seated: null,
-        act: actNow(ME, Date.now(), myGestures),
+        floating,
+        lie: s.lie,
+        seated: chair && { holding: false, lean: 0, look: null, height: chair.height },
+        act,
         head: pose.head,
         hands: pose.hands,
         calm: local.getState().comfort.reducedMotion,

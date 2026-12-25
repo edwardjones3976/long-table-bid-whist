@@ -175,7 +175,9 @@ export interface Obstacle {
 export const obstacles: readonly Obstacle[] = [
   { id: "potluck-counter", kind: "potluck-counter", label: "Potluck Counter", rect: rect(11, -10, 21, -8.8), height: 0.95 },
   { id: "kitchen-counter", kind: "kitchen-counter", label: "Kitchen Counter", rect: rect(17.5, -17.7, 23, -16.9), height: 0.95 },
-  { id: "grill", kind: "grill", label: "Grill", rect: rect(-21, -24, -19, -23), height: 1 },
+  // Each grill stands as high as suits its cook (world/guests.ts): the far one is the taller.
+  { id: "grill", kind: "grill", label: "Grill", rect: rect(-21, -24, -19, -23), height: 1.34 },
+  { id: "grill-far", kind: "grill", label: "Grill", rect: rect(-21, -27, -19, -26), height: 1.4 },
   { id: "dj-booth", kind: "dj-booth", label: "Music Booth", rect: rect(19, -22, 22, -21), height: 1.1 },
   { id: "sofa-west", kind: "sofa", label: "Sofa", rect: rect(-5, -25, -2, -24), height: 0.8 },
   { id: "sofa-east", kind: "sofa", label: "Sofa", rect: rect(2, -25, 5, -24), height: 0.8 },

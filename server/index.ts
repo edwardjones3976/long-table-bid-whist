@@ -141,6 +141,7 @@ export function createGameServer(options: GameServerOptions = {}): GameServer {
     on("table:reset", () => rooms.reset(me()));
     on("look", (payload) => rooms.look(me(), payload));
     on("gesture", ({ kind }) => rooms.gesture(me(), kind));
+    on("toss", (payload) => rooms.toss(me(), payload));
 
     socket.on("pose", (payload: unknown) => {
       if (typeof payload === "object" && payload !== null) rooms.pose(me(), payload);

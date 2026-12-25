@@ -3,7 +3,7 @@
  * session cannot show. Render inside <XROrigin> (App passes it to <Player>).
  *
  *   A small "Menu" button is always beside the player, on the off-hand side, so
- *   tracked hands can pinch it; the left controller's X button does the same.
+ *   tracked hands can pinch it; the left controller's Menu button does the same.
  *   Open, a panel in front shows the connection and room code and offers "Your look"
  *   (the VR look panel, avatar/VrLook.tsx), a wheel of gestures, the comfort settings
  *   (the others as simple shapes, their gestures, reactions at the table among them),
@@ -23,7 +23,7 @@ import { VrLook } from "../avatar/VrLook";
 import { CONNECTION } from "../hud/Hud";
 import { runButton } from "../net/run";
 import { myTable, net, useStore } from "../net/store";
-import { local, useLocal } from "../state/local";
+import { local, THEMES, useLocal, type Theme } from "../state/local";
 import { myLook } from "../state/look";
 import { useTableDescription } from "../state/table";
 import { xrStore } from "../state/xr";
@@ -146,8 +146,11 @@ function Menu() {
     },
     {
       name: "vr-menu-theme",
-      lines: [`Theme: ${theme === "july4" ? "Fourth of July" : "New Year"}`],
-      onPress: () => local.set({ theme: theme === "july4" ? "newyear" : "july4" }),
+      lines: [`Theme: ${THEMES[theme]}`],
+      onPress: () => {
+        const all = Object.keys(THEMES) as Theme[];
+        local.set({ theme: all[(all.indexOf(theme) + 1) % all.length] });
+      },
     },
     {
       name: "vr-menu-leave-table",

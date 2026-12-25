@@ -55,6 +55,22 @@ export const STEP_TIME = 0.08;
 export const EYES_ABOVE_WATER = 0.25;
 export const WATER_SPEED = 0.5;
 export const WATER_SINK = 3;
+/** Swimming: strokes add a glide to what the stick asks. Water takes this share of the glide a second. */
+export const WATER_DRAG = 1.1;
+/** The fastest a swimmer goes, stick and glide together, m/s. */
+export const SWIM_MAX = 3;
+/** What one keyboard or gamepad stroke adds, m/s, over the first STROKE_PUSH seconds of it. */
+export const STROKE_SPEED = 0.7;
+const STROKE_PUSH = 0.35;
+/** Seconds from one stroke to the next: an easy one, and the crawl of a swimmer who is running. */
+export const STROKE_TIME = 1.1;
+export const CRAWL_TIME = 0.75;
+/** What a hand in a headset adds, m/s for each metre it pulls back through the water. */
+export const PULL_GAIN = 1.2;
+/** A hand slower than this (m/s) is only drifting; faster than PULL_MAX counts as that, and past PULL_GLITCH its tracking jumped. */
+export const PULL_MIN = 0.3;
+export const PULL_MAX = 3;
+const PULL_GLITCH = 8;
 
 export const TELEPORT_RANGE = 7;
 /** After an aim ends, this long before another may start: a stick bouncing back cannot teleport twice. */
@@ -142,11 +158,15 @@ export interface Body {
   jumpHeld: boolean;
   /** Seconds a press made in the air is still remembered for. */
   jumpEarly: number;
+  /** The glide a floating body's strokes have given it, m/s, and the seconds left of the stroke in progress. */
+  glideX: number;
+  glideZ: number;
+  stroke: number;
 }
 
 /** A body standing still at (x, z) with its feet at `y`. */
 export function makeBody(x: number, z: number, y = 0): Body {
-  return { x, z, y, vx: 0, vz: 0, vy: 0, grounded: true, floating: false, wet: false, running: false, airTime: 0, jumped: false, jumpHeld: false, jumpEarly: 0 };
+  return { x, z, y, vx: 0, vz: 0, vy: 0, grounded: true, floating: false, wet: false, running: false, airTime: 0, jumped: false, jumpHeld: false, jumpEarly: 0, glideX: 0, glideZ: 0, stroke: 0 };
 }
 
 export interface BodyInput {
@@ -160,6 +180,32 @@ export interface BodyInput {
   jump: boolean;
   /** False while no jump may start: jumping switched off, a teleport being aimed, a menu open. */
   mayJump: boolean;
+  /** Swim in strokes while the stick is pushed: outside a headset, where there are no hands to swim with. */
+  strokes?: boolean;
+  /** How fast both hands pull back through the water, m/s (pullOf). It pushes the way the head faces. */
+  pull?: number;
+}
+
+/** Where a swimmer's hand was last frame, from the head and inside the rig; `seen` is false until there is one to compare with. */
+export interface Paddle {
+  x: number;
+  z: number;
+  seen: boolean;
+}
+
+/**
+ * How fast (m/s, past PULL_MIN) a hand pulls back through the water; `paddle` is updated in place. `hand` is where it is
+ * from the head, or null while it is out of the water or not tracked, and `ry` is the head's facing, both inside the rig,
+ * so neither turning nor gliding looks like a stroke. Reaching forward again is 0: only the pull pushes.
+ */
+export function pullOf(paddle: Paddle, hand: { x: number; z: number } | null, ry: number, dt: number): number {
+  const back = paddle.seen && hand && dt > 0 ? ((hand.x - paddle.x) * Math.sin(ry) + (hand.z - paddle.z) * Math.cos(ry)) / dt : 0;
+  paddle.seen = hand !== null;
+  if (hand) {
+    paddle.x = hand.x;
+    paddle.z = hand.z;
+  }
+  return back > PULL_MIN && back < PULL_GLITCH ? Math.min(back, PULL_MAX) - PULL_MIN : 0;
 }
 
 /**
@@ -194,12 +240,12 @@ export const blockedAt = (g: Ground, b: Body, x: number, z: number, eye: number)
 /**
  * One frame of walking, running, jumping, falling and floating; `body` is updated in place.
  * `eye` is the height of the eyes above the feet, which sets how deep the body floats.
- * Returns the moment worth a cue, if there was one: feet landing on something dry, or going into water.
+ * Returns the moment worth a cue, if there was one: feet landing on something dry, going into water, or a crawl stroke.
  *
  * The frame is cut into sub-steps no longer than half the body's radius, so no frame
  * rate and no speed carries the body through anything at least that thick.
  */
-export function moveBody(body: Body, input: BodyInput, dt: number, ground: Ground, gait: Gait, eye = EYE_HEIGHT_STANDING): "land" | "splash" | null {
+export function moveBody(body: Body, input: BodyInput, dt: number, ground: Ground, gait: Gait, eye = EYE_HEIGHT_STANDING): "land" | "splash" | "stroke" | null {
   const time = frame(dt);
   let { forward, strafe } = input;
   const size = Math.hypot(forward, strafe);
@@ -238,10 +284,19 @@ export function moveBody(body: Body, input: BodyInput, dt: number, ground: Groun
     body.z = out.z;
   }
 
-  const fastest = Math.max(Math.hypot(body.vx, body.vz), top, Math.abs(body.vy) + GRAVITY * time);
+  let event: "land" | "splash" | "stroke" | null = null;
+  // One stroke runs its time before the next begins, so tapping the key swims no faster than holding it.
+  body.stroke = Math.max(0, body.stroke - time);
+  if (body.floating && input.strokes && size && !body.stroke) {
+    body.stroke = body.running ? CRAWL_TIME : STROKE_TIME;
+    if (body.running) event = "stroke";
+  }
+  const pushing = input.strokes && size && body.stroke > (body.running ? CRAWL_TIME : STROKE_TIME) - STROKE_PUSH ? STROKE_SPEED / STROKE_PUSH / top : 0;
+  const pull = (input.pull ?? 0) * PULL_GAIN;
+
+  const fastest = Math.max(Math.hypot(body.vx, body.vz), top, Math.abs(body.vy) + GRAVITY * time, body.floating ? SWIM_MAX : 0);
   const steps = Math.max(1, Math.ceil((fastest * time) / (PLAYER_RADIUS / 2)));
   const h = time / steps;
-  let event: "land" | "splash" | null = null;
   for (let i = 0; i < steps; i++) {
     // Ease the legs toward what the stick asks: quicker to stop than to start. In the air the stick only nudges, and letting go changes nothing.
     const dvx = wantX - body.vx;
@@ -256,19 +311,36 @@ export function moveBody(body: Body, input: BodyInput, dt: number, ground: Groun
       body.vz += (dvz / gap) * rate * h;
     }
 
+    // The glide: each stroke adds to it, the water takes it away, and it ends where the feet touch.
+    if (body.floating) {
+      const keep = Math.exp(-WATER_DRAG * h);
+      body.glideX = (body.glideX + (wantX * pushing - sin * pull) * h) * keep;
+      body.glideZ = (body.glideZ + (wantZ * pushing - cos * pull) * h) * keep;
+      const over = Math.hypot(body.vx + body.glideX, body.vz + body.glideZ) / SWIM_MAX;
+      if (over > 1) {
+        body.glideX = (body.vx + body.glideX) / over - body.vx;
+        body.glideZ = (body.vz + body.glideZ) / over - body.vz;
+      }
+    } else body.glideX = body.glideZ = 0;
+
     // Move, sliding along whatever blocks: blocked, each direction goes as far as it can, so the body stops against a
     // thing at any frame rate, not up to a whole step short of it.
     const reach = reachNow();
     const feet = feetOf(body);
-    const dx = body.vx * h;
-    const dz = body.vz * h;
+    const dx = (body.vx + body.glideX) * h;
+    const dz = (body.vz + body.glideZ) * h;
     if (dx || dz) {
       if (!stuck(ground, body.x + dx, body.z + dz, reach, feet)) {
         body.x += dx;
         body.z += dz;
       } else {
-        body.x += dx * upTo(ground, body.x, body.z, dx, 0, reach, feet);
-        body.z += dz * upTo(ground, body.x, body.z, 0, dz, reach, feet);
+        const across = upTo(ground, body.x, body.z, dx, 0, reach, feet);
+        body.x += dx * across;
+        const along = upTo(ground, body.x, body.z, 0, dz, reach, feet);
+        body.z += dz * along;
+        // A wall takes the glide that ran into it.
+        if (across < 1) body.glideX = 0;
+        if (along < 1) body.glideZ = 0;
       }
     }
 
@@ -334,7 +406,7 @@ export function moveBody(body: Body, input: BodyInput, dt: number, ground: Groun
     }
     const wet = surface !== null && body.y < surface;
     if (wet && !body.wet) event = "splash";
-    else if (landed && !wet && !event) event = "land";
+    else if (landed && !wet && event !== "splash") event = "land";
     body.wet = wet;
   }
   return event;
@@ -445,6 +517,15 @@ export function standUpPose(seat: Pose, isWalkable: Walkable, fallback: Pose): P
   const back = 0.6;
   const spot = nearestWalkable(seat.x + Math.sin(seat.ry) * back, seat.z + Math.cos(seat.ry) * back, isWalkable, fallback);
   return { x: spot.x, z: spot.z, ry: seat.ry };
+}
+
+/** Where to stand after leaving one of the house's other seats (world/chairs.ts): on the open floor in front of it or beside it, on its own side of any wall. */
+export function leaveChair(ground: Ground, seat: Pose, fallback: Pose): Pose {
+  const clear: Walkable = (x, z) => {
+    const y = standing(ground, x, z);
+    return y !== null && y - ground.floor(x, z, -Infinity) < 0.1 && ground.water(x, z) === null && !ground.wallBetween(seat.x, seat.z, x, z);
+  };
+  return { ...standUpPose({ ...seat, ry: seat.ry + Math.PI }, clear, fallback), ry: seat.ry };
 }
 
 /** The head's world pose, from the rig's pose and the head's pose inside the rig. */

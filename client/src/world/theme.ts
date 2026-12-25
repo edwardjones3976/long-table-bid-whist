@@ -18,7 +18,7 @@ export interface Look {
   sunIntensity: number;
   /** Direction to the sun or moon; its disc is drawn far along it. */
   sun: [number, number, number];
-  /** Seconds between firework bursts in each of the two slots. */
+  /** Seconds between firework bursts in each of the two slots; Infinity on a day without fireworks. */
   burstEvery: number;
   burstColors: string[];
 }
@@ -50,6 +50,20 @@ export const LOOKS: Record<Theme, Look> = {
     sun: [0.4, 0.7, -0.6],
     burstEvery: 5,
     burstColors: ["#ffd76a", "#e8ecf2", "#ff9d5c"],
+  },
+  // A clear winter morning: cool, bright sky light and a low sun in the east.
+  mlk: {
+    skyTop: "#8db4dc",
+    skyHorizon: "#f6e6dc",
+    stars: false,
+    hemiSky: "#eaf1fb",
+    hemiGround: "#8c8a8c",
+    hemiIntensity: 2.1,
+    sunColor: "#fff0d2",
+    sunIntensity: 1.8,
+    sun: [0.85, 0.3, -0.45],
+    burstEvery: Infinity,
+    burstColors: [],
   },
 };
 

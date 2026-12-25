@@ -87,7 +87,7 @@ function Body({ look, own, turn, spin, still, wave }: { look: Look; own: OwnMate
     const t = clock.elapsedTime;
     const ms = (t * 1000) % WAVE_EVERY;
     const act = wave && !still && ms < GESTURE_MS.wave ? { kind: "wave" as const, ms } : null;
-    animate({ t, m, seed: 0, gait: { phase: 0, speed: 0 }, tuck: 0, floating: false, seated: null, act, calm: still }, rig);
+    animate({ t, m, seed: 0, gait: { phase: 0, speed: 0 }, tuck: 0, floating: false, lie: 0, seated: null, act, calm: still }, rig);
     applyRig(built, rig);
     built.face.setMouth(rig.mouth);
     built.face.setBlink(still ? 0 : blinkAt(0, t));

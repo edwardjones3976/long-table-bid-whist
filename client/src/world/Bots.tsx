@@ -5,7 +5,7 @@
  * table I sit at, reaches in over its own turn; with the server's bot pacing the reach lands as its card does.
  *
  * The walkers stroll fixed loops through open floor at a calm pace. Each viewer works out where a walker is from the
- * time it set off, so nothing is sent while they walk.
+ * time it set off, so nothing is sent while they walk. A room with walkers in it has the backyard party too (world/Party.tsx).
  */
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo } from "react";
@@ -15,6 +15,10 @@ import { useStore } from "../net/store";
 import { Avatar, botId } from "./Avatars";
 import { setMovers } from "./ground";
 import { seatPose } from "./layout";
+import { guestAt, GUESTS } from "./guests";
+import { Grills } from "./Grill";
+import { Party } from "./Party";
+import { sitSpotAt } from "./chairs";
 
 export interface BotSeat {
   tableId: TableId;
@@ -44,7 +48,7 @@ type Loop = readonly (readonly [x: number, z: number])[];
 
 /**
  * One closed loop of waypoints per walker (indexed by Walker.loop), on open floor away from the card tables and from
- * each other: across the foyer in front of the door, down the gallery, and over the lawn between the toss boards.
+ * each other: across the foyer in front of the door, down the gallery, and round the east end of the lawn, clear of the bag toss.
  * tests/client/bots.test.ts walks each one against the house's own walkable and solid data.
  */
 export const WALKER_LOOPS: readonly Loop[] = [
@@ -61,10 +65,10 @@ export const WALKER_LOOPS: readonly Loop[] = [
     [-3, -11],
   ],
   [
-    [3, -33],
-    [20, -33],
-    [20, -37],
-    [3, -37],
+    [15.8, -29.6],
+    [21.5, -29.6],
+    [21.5, -40.6],
+    [15.8, -40.6],
   ],
 ];
 
@@ -94,32 +98,37 @@ export function walkerAt(loop: Loop, ms: number): Pose {
 
 const NO_WALKERS: readonly Walker[] = [];
 
-/** Keeps the walkers solid: their places this frame are what world/ground.ts blocks a player's body with. */
+/** The guests on their feet or in the water; the seats the others sit on are solid already. */
+const AFOOT = GUESTS.filter((guest) => !sitSpotAt(guestAt(guest, 0)));
+
+/** Keeps the walkers and the party's guests solid: their places this frame are what world/ground.ts blocks a player's body with. */
 function WalkerBodies({ walkers }: { walkers: readonly Walker[] }) {
+  const places = useMemo(
+    () => [
+      ...walkers.filter((walker) => WALKER_LOOPS[walker.loop]).map((walker) => (now: number) => walkerAt(WALKER_LOOPS[walker.loop], now - walker.since)),
+      ...(walkers.length ? AFOOT.map((guest) => (now: number) => guestAt(guest, now)) : []),
+    ],
+    [walkers],
+  );
   // Each body starts where its walker is now: every room snapshot makes new bodies, and they are solid before the next frame moves them.
   const spots = useMemo(() => {
     const now = Date.now();
-    return walkers
-      .filter((walker) => WALKER_LOOPS[walker.loop])
-      .map((walker) => {
-        const { x, z } = walkerAt(WALKER_LOOPS[walker.loop], now - walker.since);
-        return { x, z };
-      });
-  }, [walkers]);
+    return places.map((place) => {
+      const { x, z } = place(now);
+      return { x, z };
+    });
+  }, [places]);
   useEffect(() => {
     setMovers(spots);
     return () => setMovers([]);
   }, [spots]);
   useFrame(() => {
     const now = Date.now();
-    let i = 0;
-    for (const walker of walkers) {
-      if (!WALKER_LOOPS[walker.loop]) continue;
-      const at = walkerAt(WALKER_LOOPS[walker.loop], now - walker.since);
-      spots[i].x = at.x;
-      spots[i].z = at.z;
-      i += 1;
-    }
+    places.forEach((place, i) => {
+      const { x, z } = place(now);
+      spots[i].x = x;
+      spots[i].z = z;
+    });
   });
   return null;
 }
@@ -138,6 +147,12 @@ export function Bots() {
         const status = room.tables.find((table) => table.id === tableId)?.status;
         return <Avatar key={id} member={{ id, name, look }} seat={{ tableId, seat }} status={status} mine={tableId === mine} bot place={() => chair} />;
       })}
+      {(room.walkers ?? NO_WALKERS).length > 0 && (
+        <>
+          <Party />
+          <Grills />
+        </>
+      )}
       {/* shortcut: placed by this device's clock against the server's start time, so viewers may differ by a second or so; send the server's time with the room if that ever matters. */}
       {(room.walkers ?? [])
         .filter((walker) => WALKER_LOOPS[walker.loop])

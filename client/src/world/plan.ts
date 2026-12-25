@@ -6,7 +6,8 @@
  *   structure()    the house, yard and furniture; the same for every theme
  *   decor(theme)   the celebration dressing that changes with the theme
  *   labels()       every text sign: layout.signs plus a marker post per table
- *   ARTWORKS       where the two framed pieces hang
+ *   ARTWORKS       where the two framed gallery pieces hang
+ *   artworks(theme)  every picture on the walls that day; Dr. King Day fills both frames and adds four
  *
  * Parts tagged with an obstacle or table id stay inside that collider
  * (tests/client/world.test.ts checks it). Whatever a body can touch here is
@@ -15,6 +16,7 @@
  */
 import type { GameId } from "../../../shared/protocol";
 import type { Theme } from "../state/local";
+import type { ArtId } from "./art";
 import {
   doors,
   HOUSE,
@@ -337,6 +339,44 @@ function lounge(r: Room): Part[] {
 }
 
 const DISH = ["#b5654a", "#c9a24a", "#7f8f7a", "#d8d2c6"];
+/** Spent coals first, then three heats of live ones. */
+const COALS = ["#4a4644", "#8f2413", "#d8431a", "#ff8a2b"];
+/** A grill's cooking grate: its middle from the middle of the grill's rect, and its size. world/Grill.tsx cooks on it. */
+export const GRATE = { dx: -0.1, dz: 0.1, w: 1.25, d: 0.6 };
+/** The height food lies at on a grill: where its cook's spatula comes to rest. */
+export const grateTop = (grill: Obstacle): number => grill.height - 0.56;
+
+// Party food, by the height it stands on. Every piece is well under solids.ts MIN_STAND across, so none is a step to climb.
+const FOOD = { bun: "#d29a58", patty: "#5a3524", corn: "#ecc548", leaf: "#7da453", tomato: "#c94a36", sausage: "#a5492f", orange: "#e0913a", drink: "#ecd27a" };
+const plate = (x: number, y0: number, z: number, deep = 0.23): Part => part("cyl", x, y0 + 0.006, z, 0.23, 0.012, deep, C.cream);
+const burger = (x: number, y0: number, z: number): Part[] => [
+  cyl(x, y0, z, 0.1, 0.02, FOOD.bun),
+  cyl(x, y0 + 0.02, z, 0.114, 0.006, FOOD.leaf),
+  cyl(x, y0 + 0.026, z, 0.106, 0.02, FOOD.patty),
+  part("ball", x, y0 + 0.046, z, 0.104, 0.07, 0.104, FOOD.bun),
+];
+/** Something long lying on its side: a corn cob, a sausage. */
+const lying = (x: number, y0: number, z: number, d: number, length: number, color: string, ry: number): Part =>
+  part("cyl", x, y0 + d / 2, z, d, length, d, color, { ry, rz: Math.PI / 2 });
+const bowl = (x: number, y0: number, z: number, d: number, fill: string, bits: string[]): Part[] => [
+  cyl(x, y0, z, d * 0.6, 0.04, C.wood),
+  cyl(x, y0 + 0.04, z, d, 0.08, C.wood),
+  part("ball", x, y0 + 0.12, z, d * 0.92, 0.07, d * 0.92, fill),
+  ...bits.map((color, i) => cyl(x + Math.cos(i * 2.4) * d * 0.24, y0 + 0.14, z + Math.sin(i * 2.4) * d * 0.24, 0.055, 0.025, color)),
+];
+const pitcher = (x: number, y0: number, z: number): Part[] => [
+  cyl(x, y0, z, 0.12, 0.17, FOOD.drink),
+  cyl(x, y0 + 0.17, z, 0.13, 0.05, C.cream),
+  box(x, y0 + 0.05, z + 0.08, 0.02, 0.12, 0.05, C.cream),
+];
+const cup = (x: number, y0: number, z: number, color: string): Part[] => [cyl(x, y0, z, 0.065, 0.1, color), cyl(x, y0 + 0.095, z, 0.055, 0.008, FOOD.drink)];
+/** One place laid at a table, on an oval plate: what is on it goes by turns. */
+function place(x: number, y0: number, z: number, n: number): Part[] {
+  const on = y0 + 0.012;
+  const main = n % 3 === 1 ? [lying(x - 0.045, on, z, 0.055, 0.115, FOOD.bun, Math.PI / 2), lying(x - 0.045, on + 0.03, z, 0.034, 0.135, FOOD.sausage, Math.PI / 2)] : burger(x - 0.045, on, z);
+  const side = n % 2 ? part("ball", x + 0.055, on + 0.02, z, 0.075, 0.05, 0.09, FOOD.leaf) : lying(x + 0.055, on, z, 0.044, 0.12, FOOD.corn, Math.PI / 2);
+  return [plate(x, y0, z, 0.15), ...main, side];
+}
 
 function obstacleParts(o: Obstacle): Part[] {
   const { rect: r, height } = o;
@@ -362,15 +402,49 @@ function obstacleParts(o: Obstacle): Part[] {
       for (const [dx, dz] of [[-0.25, -0.15], [0.25, -0.15], [-0.25, 0.15], [0.25, 0.15]]) out.push(cyl(cx + w / 4 + dx, height, cz + dz, 0.22, 0.012, C.charcoal));
       return out;
     }
-    case "grill":
-      return [
-        ...[[-0.5, -0.2], [0.35, -0.2], [-0.5, 0.2], [0.35, 0.2]].map(([dx, dz]) => cyl(cx + dx, 0, cz + dz, 0.06, 0.6, C.charcoal)),
-        // The smoker barrel lies on its side.
-        part("cyl", cx - 0.15, 0.7, cz, 0.6, 1.3, 0.6, C.charcoal, { rz: Math.PI / 2 }),
-        cyl(cx + 0.35, 0.7, cz - 0.15, 0.12, 0.3, C.charcoal),
-        box(cx + 0.75, 0.72, cz, 0.45, 0.04, 0.6, C.wood),
-        box(cx - 0.15, 0.8, cz + 0.33, 0.6, 0.04, 0.04, C.brass),
+    case "grill": {
+      // Open toward its cook, who stands on the +z side: a fire box of coals under a grate, the lid tipped back behind.
+      const { w: long, d: deep } = GRATE;
+      const top = grateTop(o);
+      const [gx, gz] = [cx + GRATE.dx, cz + GRATE.dz];
+      const back = gz - deep / 2;
+      const wall = [top - 0.22, 0.22] as const;
+      const out = [
+        ...[[-0.55, -0.25], [0.55, -0.25], [-0.55, 0.25], [0.55, 0.25]].map(([dx, dz]) => cyl(gx + dx, 0, gz + dz, 0.06, top - 0.2, C.charcoal)),
+        // Two wheels at the end away from the shelf, on their axles.
+        ...[-0.25, 0.25].flatMap((dz) => [
+          part("cyl", gx - 0.665, 0.15, gz + dz, 0.3, 0.05, 0.3, C.steel, { rz: Math.PI / 2 }),
+          part("cyl", gx - 0.62, 0.15, gz + dz, 0.04, 0.16, 0.04, C.charcoal, { rz: Math.PI / 2 }),
+        ]),
+        // The belly lies on its side; its top is the bed the coals lie on.
+        part("cyl", gx, top - 0.22, gz, 0.3, long, deep, C.charcoal, { rz: Math.PI / 2 }),
+        ...[-1, 1].map((side) => box(gx, wall[0], gz + side * (deep / 2 - 0.02), long, wall[1], 0.04, C.charcoal)),
+        ...[-1, 1].map((side) => box(gx + side * (long / 2 - 0.02), wall[0], gz, 0.04, wall[1], deep, C.charcoal)),
+        // The bars run the grill's length; their tops are the grate's height.
+        ...[-0.24, -0.16, -0.08, 0, 0.08, 0.16, 0.24].map((dz) => box(gx, top - 0.012, gz + dz, long - 0.08, 0.012, 0.012, C.steel)),
+        box(cx + 0.75, top - 0.12, cz, 0.45, 0.04, 0.6, C.wood),
+        cyl(cx + 0.85, top - 0.08, cz - 0.15, 0.06, 0.15, DISH[0]),
+        cone(cx + 0.85, top + 0.07, cz - 0.15, 0.05, 0.05, C.cream),
+        box(gx, top - 0.1, gz + deep / 2 + 0.03, 0.6, 0.04, 0.04, C.brass),
       ];
+      const random = rng(17);
+      for (let i = 0; i < 40; i++) {
+        const [dx, dz, size] = [((i % 10) - 4.5) * 0.115 + (random() - 0.5) * 0.05, (Math.floor(i / 10) - 1.5) * 0.13 + (random() - 0.5) * 0.05, 0.08 + random() * 0.04];
+        const color = COALS[Math.floor(random() * COALS.length)];
+        // Boxes, not balls: there are eighty, and every room draws them.
+        out.push(part("box", gx + dx, top - 0.09, gz + dz, size, size * 0.7, size, color, { ry: random() * 3, mat: color === COALS[0] ? "lit" : "glow" }));
+      }
+      // The lid is half a barrel: four slats curling up and over from the hinge, and its two ends.
+      let [y, z] = [top, back];
+      for (const lean of [-0.7, -0.1, 0.5, 1.1]) {
+        const [dy, dz] = [Math.cos(lean) * 0.17, Math.sin(lean) * 0.17];
+        out.push(part("box", gx, y + dy / 2, z + dz / 2, long, 0.18, 0.03, C.charcoal, { rx: lean }));
+        [y, z] = [y + dy, z + dz];
+      }
+      for (const side of [-1, 1]) out.push(part("ball", gx + side * (long / 2 - 0.02), top + 0.27, back, 0.03, 0.5, 0.24, C.charcoal));
+      out.push(part("cyl", gx, y, z + 0.02, 0.03, 0.7, 0.03, C.brass, { rz: Math.PI / 2 }));
+      return out;
+    }
     case "dj-booth":
       return [
         ...pill(cx, 0, cz, w, d, height - 0.1, C.charcoal),
@@ -442,16 +516,33 @@ const DANCE_FLOOR: Rect = { x0: 10, z0: room("dance").rect.z0 + 0.5, x1: 18, z1:
 
 function outdoors(): Part[] {
   const out: Part[] = [];
-  const grill = obstacles.find((o) => o.kind === "grill")!.rect;
+  const grill = obstacles.find((o) => o.id === "grill")!.rect;
   const booth = obstacles.find((o) => o.kind === "dj-booth")!.rect;
 
-  // Cookout patio: a prep table beside the grill and a picnic table.
+  // Cookout patio: a prep table beside the grill, as high as suits the same cook, and a picnic table.
   const [px, pz] = [grill.x1 + 1.6, mid(grill)[1]];
-  out.push(box(px, 0.85, pz, 1.6, 0.05, 0.7, C.wood), box(px - 0.4, 0.9, pz, 0.45, 0.05, 0.32, C.steel), box(px + 0.35, 0.9, pz, 0.4, 0.03, 0.3, C.cream));
-  for (const [dx, dz] of [[-0.7, -0.28], [0.7, -0.28], [-0.7, 0.28], [0.7, 0.28]]) out.push(cyl(px + dx, 0, pz + dz, 0.06, 0.85, C.charcoal));
+  const tray = grateTop(obstacles.find((o) => o.id === "grill")!);
+  const bench = tray - 0.03;
+  out.push(box(px, bench - 0.05, pz, 1.6, 0.05, 0.7, C.wood), box(px + 0.3, bench, pz - 0.02, 0.46, 0.03, 0.4, C.steel), box(px - 0.35, bench, pz - 0.17, 0.4, 0.03, 0.3, C.cream));
+  for (const [dx, dz] of [[-0.7, -0.28], [0.7, -0.28], [-0.7, 0.28], [0.7, 0.28]]) out.push(cyl(px + dx, 0, pz + dz, 0.06, bench - 0.05, C.charcoal));
+  // The cook rests the spatula on the front of the tray and swings it round on leaving, so all the food keeps to the back:
+  // what is done on the tray, the open buns on the board, and there is something of everything beside them.
+  for (const dx of [0.13, 0.243, 0.357, 0.47]) out.push(cyl(px + dx, tray, pz - 0.15, 0.106, 0.02, FOOD.patty));
+  for (const dx of [-0.47, -0.35, -0.23]) for (const dz of [-0.26, -0.14]) out.push(cyl(px + dx, tray, pz + dz, 0.1, 0.035, FOOD.bun));
+  out.push(...bowl(px - 0.04, bench, pz - 0.22, 0.2, FOOD.leaf, [FOOD.tomato, FOOD.corn, FOOD.tomato]), plate(px - 0.67, bench, pz));
+  for (const dz of [-0.05, 0, 0.05]) out.push(lying(px - 0.67, bench + 0.012, pz + dz, 0.044, 0.15, FOOD.corn, 0));
+  for (let i = 0; i < 5; i++) out.push(plate(px + 0.67, bench + i * 0.013, pz));
+  out.push(...pitcher(px - 0.7, bench, pz - 0.24));
   const [bx, bz] = [grill.x1 + 6.5, pz - 1];
   out.push(...pill(bx, 0.7, bz, 2.4, 0.8, 0.06, C.wood), cyl(bx - 0.7, 0, bz, 0.12, 0.7, C.charcoal), cyl(bx + 0.7, 0, bz, 0.12, 0.7, C.charcoal));
   for (const side of [-0.7, 0.7]) out.push(...pill(bx, 0.4, bz + side, 2.4, 0.32, 0.05, C.wood), cyl(bx - 0.8, 0, bz + side, 0.08, 0.4, C.charcoal), cyl(bx + 0.8, 0, bz + side, 0.08, 0.4, C.charcoal));
+  // A place laid at each of its six seats (chairs.ts), the cup by the sitter's right hand, and the dishes to share between them.
+  // Everything keeps within 0.17 of the middle: a sitter's hands rest on the table from there out (avatar/motion.ts).
+  [-0.75, 0, 0.75].forEach((dx, i) => {
+    for (const side of [-1, 1]) out.push(...place(bx + dx, 0.76, bz + side * 0.09, i + (side > 0 ? 0 : 1)), ...cup(bx + dx + side * 0.17, 0.76, bz + side * 0.09, DISH[side > 0 ? 0 : 2]));
+  });
+  out.push(...pitcher(bx - 1.07, 0.76, bz), ...bowl(bx - 0.375, 0.76, bz, 0.24, FOOD.leaf, [FOOD.tomato, FOOD.corn, FOOD.tomato, FOOD.leaf]), ...bowl(bx + 0.375, 0.76, bz, 0.22, FOOD.orange, [FOOD.orange, FOOD.tomato, FOOD.leaf, FOOD.orange]), plate(bx + 1.075, 0.76, bz));
+  for (const [dz, dy] of [[-0.05, 0], [0, 0], [0.05, 0], [-0.025, 0.04], [0.025, 0.04]]) out.push(lying(bx + 1.075, 0.772 + dy, bz + dz, 0.044, 0.14, FOOD.corn, 0));
 
   // Backyard lounge: a low table and pouffes in front of each sofa.
   for (const s of obstacles.filter((o) => o.kind === "sofa")) {
@@ -476,14 +567,6 @@ function outdoors(): Part[] {
   }
   for (const x of [-16.5, -7.5]) out.push(cyl(x, 0, deckZ, 0.06, 2.3, C.brass), cone(x, 2.1, deckZ, 2.4, 0.5, C.cream));
 
-  // Lawn toss: bags on the grass beside each board (the boards are obstacles).
-  for (const board of obstacles.filter((o) => o.kind === "toss-board")) {
-    const [cx, cz] = mid(board.rect);
-    for (const [dx, dz, color] of [[-0.75, -0.2, "#b5654a"], [-0.8, 0.15, "#b5654a"], [0.75, -0.1, "#4a5a6e"], [0.85, 0.25, "#4a5a6e"]] as const) {
-      out.push(box(cx + dx, 0, cz + dz, 0.16, 0.05, 0.16, color, { ry: dx + dz }));
-    }
-  }
-
   // Light poles, and planters around the yard.
   for (const x of LIGHT_LINES.xs) out.push(cyl(x, 0, LIGHT_LINES.z1, 0.08, LIGHT_LINES.y + 0.1, C.darkWood));
   for (const [x, z] of [[-23, -19], [23, -19], [-23, -41], [23, -41], [1, -41], [-3, -19], [3, -19], [23, -29]]) out.push(...planter(x, z, 1.1));
@@ -491,7 +574,7 @@ function outdoors(): Part[] {
 }
 
 export interface Artwork {
-  id: "gathering" | "rhythm";
+  id: ArtId;
   x: number;
   y: number;
   z: number;
@@ -513,6 +596,44 @@ export const ARTWORKS: readonly Artwork[] = (
   return { id, x: wallX + inward * (WALL_THICKNESS / 2 + 0.07), y: 1.7, z: (first.z + second.z) / 2, ry: first.ry, w: 2.4, h: 1.8 };
 });
 
+/** The caption plate, hung this far under a picture's frame on Dr. King Day. */
+export const PLATE = { w: 1.36, h: 0.24, gap: 0.03 };
+/** How far a frame reaches past its picture on every side. */
+const RIM = 0.08;
+/** The height of a picture's plate, at its centre. */
+export const plateY = (art: Artwork) => art.y - art.h / 2 - RIM - PLATE.gap - PLATE.h / 2;
+
+/** Dr. King Day's own frames: the portrait across from the welcome sign, where people come in, and three in the Communal Kitchen. */
+const TRIBUTE_FRAMES: readonly Artwork[] = [
+  { id: "portrait", x: -5.5, y: 1.75, z: 10.17, ry: 0, w: 1.2, h: 1.6 },
+  { id: "peace", x: 12, y: 1.7, z: -0.17, ry: Math.PI, w: 2, h: 1.5 },
+  { id: "service", x: 20, y: 1.7, z: -0.17, ry: Math.PI, w: 2, h: 1.5 },
+  { id: "boycott", x: 23.83, y: 1.7, z: -5, ry: -Math.PI / 2, w: 2, h: 1.5 },
+];
+const TRIBUTE_ART: readonly Artwork[] = [{ ...ARTWORKS[0], id: "washington" }, { ...ARTWORKS[1], id: "selma" }, ...TRIBUTE_FRAMES];
+
+export const artworks = (theme: Theme): readonly Artwork[] => (theme === "mlk" ? TRIBUTE_ART : ARTWORKS);
+
+/** The faces of the Dr. King Day banners: over the foyer arch, on the house over the yard door, and both sides of one hung in the kitchen. */
+export const BANNER = { text: "Martin Luther King Jr. Day", w: 3.32, h: 0.48 };
+export const BANNERS: readonly { x: number; y: number; z: number; ry: number }[] = [
+  { x: 0, y: 2.92, z: 10.15, ry: 0 },
+  { x: 0, y: 2.92, z: HOUSE.z0 - 0.15, ry: Math.PI },
+  { x: 16, y: 2.86, z: -9.97, ry: 0 },
+  { x: 16, y: 2.86, z: -10.03, ry: Math.PI },
+];
+
+/** A board of things to do together, on the kitchen wall by the family table. */
+export const SERVICE_BOARD = {
+  lines: ["DAY OF SERVICE", "Cook for a neighbor", "Bring food to a pantry", "Clean up a park", "Read with a child", "Visit someone who lives alone"],
+  x: 8.16,
+  y: 1.7,
+  z: -4,
+  ry: Math.PI / 2,
+  w: 1.8,
+  h: 1.1,
+};
+
 let built: Part[] | null = null;
 
 export function structure(): readonly Part[] {
@@ -531,6 +652,10 @@ export function structure(): readonly Part[] {
 
 const JULY = ["#c8443f", "#f5f1e6", "#3f62b5"];
 const NEWYEAR = ["#d9b451", "#c9ccd1", "#2a2a2e"];
+const MLK = ["#23406d", "#d9a441", "#f6f1e4"];
+/** Each day's three colours, and the colours of its string lights. */
+const COLORS: Record<Theme, string[]> = { july4: JULY, newyear: NEWYEAR, mlk: MLK };
+const BULBS: Record<Theme, string[]> = { july4: JULY, newyear: ["#ffd98a"], mlk: ["#fff6e0", "#ffd98a"] };
 
 /** A line of small pennants, tip down, from a to b. */
 function bunting(ax: number, az: number, bx: number, bz: number, colors: string[]): Part[] {
@@ -542,14 +667,65 @@ function bunting(ax: number, az: number, bx: number, bz: number, colors: string[
   });
 }
 
+/** A white dove on the wing, half a metre across, heading along `ry` and hung from the rafters by a thread. */
+function dove(x: number, y: number, z: number, ry: number): Part[] {
+  const piece = (side: number, up: number, ahead: number, sx: number, sy: number, sz: number, color: string, rz = 0) =>
+    part("ball", x + Math.cos(ry) * side - Math.sin(ry) * ahead, y + up, z - Math.sin(ry) * side - Math.cos(ry) * ahead, sx, sy, sz, color, { ry, rz });
+  return [
+    piece(0, 0, 0, 0.12, 0.12, 0.28, MLK[2]),
+    piece(0, 0.05, 0.16, 0.09, 0.09, 0.1, MLK[2]),
+    piece(0, 0.05, 0.22, 0.025, 0.025, 0.05, MLK[1]),
+    piece(0, 0.01, -0.2, 0.14, 0.02, 0.18, MLK[2]),
+    piece(0.15, 0.07, 0, 0.32, 0.025, 0.17, MLK[2], 0.45),
+    piece(-0.15, 0.07, 0, 0.32, 0.025, 0.17, MLK[2], -0.45),
+    box(x, y + 0.05, z, 0.008, WALL_HEIGHT - y - 0.05, 0.008, C.trim),
+  ];
+}
+
+/** Frames, plates and boards on the walls, doves and cloth in the rafters, candles down the potluck counter. */
+function tributeParts(): Part[] {
+  const out: Part[] = [];
+  /** A flat backing just behind a picture or a board, `rim` larger all round. */
+  const backing = (at: { x: number; y: number; z: number; ry: number }, w: number, h: number, rim: number, color: string, depth = 0.05) =>
+    out.push(box(at.x - Math.sin(at.ry) * (depth / 2 + 0.005), at.y - h / 2 - rim, at.z - Math.cos(at.ry) * (depth / 2 + 0.005), w + rim * 2, h + rim * 2, depth, color, { ry: at.ry }));
+  for (const art of TRIBUTE_FRAMES) backing(art, art.w, art.h, RIM, C.darkWood);
+  for (const art of TRIBUTE_ART) backing({ ...art, y: plateY(art) }, PLATE.w, PLATE.h, 0.012, C.brass);
+  for (const banner of BANNERS) backing(banner, BANNER.w, BANNER.h, 0.03, MLK[1], 0.02);
+  backing(SERVICE_BOARD, SERVICE_BOARD.w, SERVICE_BOARD.h, 0.05, MLK[1]);
+  for (const side of [-1.5, 1.5]) out.push(box(16 + side, 3.1, -10, 0.02, 0.12, 0.02, C.charcoal));
+
+  // Candles between the covered dishes.
+  const counter = obstacles.find((o) => o.kind === "potluck-counter")!;
+  const { rect: r, height } = counter;
+  for (let i = 0; i < 7; i++) {
+    const [x, z] = [r.x0 + 1.2 + ((i + 0.5) * (r.x1 - r.x0 - 2.4)) / 7, mid(r)[1]];
+    out.push(cyl(x, height, z, 0.14, 0.02, C.brass), cyl(x, height + 0.02, z, 0.06, 0.12 + (i % 3) * 0.04, MLK[2]));
+    out.push(part("ball", x, height + 0.18 + (i % 3) * 0.04, z, 0.04, 0.08, 0.04, "#ffcf70", { mat: "glow" }));
+  }
+
+  // Doves down the gallery toward the yard, and one in each lounge. The rafters are at every even z.
+  const gallery = room("gallery").rect;
+  for (let i = 0; i < 5; i++) out.push(...dove(i % 2 ? 0.9 : -0.9, 2.7, gallery.z0 + 6 + i * 4, i % 2 ? 0.25 : -0.25));
+  for (const lounge of rooms.filter((r) => r.kind === "lounge")) {
+    const [cx, cz] = mid(lounge.rect);
+    // Lengths of cloth over the rafter next to the middle of the room, and the dove on the one before it.
+    const z = 2 * Math.ceil(cz / 2);
+    out.push(...dove(cx, 2.7, z - 2, 0.6));
+    for (let i = 0; i < 9; i++) out.push(box(lounge.rect.x0 + 2 + i * 1.5, WALL_HEIGHT - 0.5, z, 0.6, 0.5, 0.015, MLK[i % 3]));
+  }
+  // Lanterns on the yard's light poles.
+  for (const x of LIGHT_LINES.xs) out.push(cyl(x, LIGHT_LINES.y + 0.1, LIGHT_LINES.z1, 0.2, 0.26, "#ffe2a0", { mat: "glow" }), cone(x, LIGHT_LINES.y + 0.36, LIGHT_LINES.z1, 0.3, 0.14, MLK[0]));
+  return out;
+}
+
 /** The clock board the New Year countdown is drawn on (see World.tsx). */
 export const CLOCK = { x: 0, y: 2.75, z: room("yard-lounge").rect.z0 + 0.2, w: 2.6, h: 1.1 };
 
 /** The celebration dressing: same layout, different party. */
 export function decor(theme: Theme): Part[] {
   const out: Part[] = [];
-  const colors = theme === "july4" ? JULY : NEWYEAR;
-  const bulbs = theme === "july4" ? JULY : ["#ffd98a"];
+  const colors = COLORS[theme];
+  const bulbs = BULBS[theme];
 
   // String lights sag from the house to the poles.
   for (const x of LIGHT_LINES.xs) {
@@ -560,6 +736,8 @@ export function decor(theme: Theme): Part[] {
   }
   // A band of the theme's colours under every table top.
   tableSpots.forEach((spot, i) => out.push(cyl(spot.x, TABLE_HEIGHT - 0.12, spot.z, TABLE_RADIUS * 2 + 0.03, 0.06, colors[(i * 2) % 3])));
+
+  if (theme === "mlk") return [...out, ...tributeParts()];
 
   const gallery = room("gallery").rect;
   if (theme === "july4") {

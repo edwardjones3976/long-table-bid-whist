@@ -126,13 +126,15 @@ function install(): void {
     primaryInputMode: "controller" | "hand";
   }
   const w = window as unknown as {
-    IWER: { XRDevice: new (config: unknown) => Device; metaQuest3: { controllerConfig: { layout: Record<Side, { gripOffsetMatrix: number[] }> } } };
+    IWER: { XRDevice: new (config: unknown) => Device; metaQuest3: { controllerConfig: { layout: Record<Side, { gripOffsetMatrix: number[]; gamepad: { buttons: unknown[] } }> } } };
     __mansion: { three(): Three | undefined; rig(): unknown };
     __xr: unknown;
     __hs: unknown;
     __pulses: unknown[];
   };
   const { XRDevice, metaQuest3 } = w.IWER;
+  // The emulator leaves out the left controller's Menu button, which a real one lists after its thumb rest.
+  metaQuest3.controllerConfig.layout.left.gamepad.buttons.push({ id: "menu", type: "binary" });
   const device = new XRDevice(metaQuest3);
   // Chromium has its own WebXR (with no headset behind it), which the emulator will not replace unless told to.
   device.installRuntime({ forceInstall: true });
