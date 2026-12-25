@@ -86,6 +86,10 @@ test("spades: sit by the chair, ready and start by token, bid by token, play a c
     expect(after.revision).toBe(table.revision);
     // Back in its place in the hand, and the reason was said.
     expect(apart((await worldOf(page, `card-${illegal}`))!, home)).toBeLessThan(0.01);
+    // It stays lifted, over part of the card on its right, until the mouse moves again: move it, and wait for the card to lie down.
+    const felt = await screenOf(page, "zone-play");
+    await page.mouse.move(felt.x + 2, felt.y);
+    await expect.poll(async () => (await worldOf(page, `card-${illegal}`))!.y - home.y).toBeLessThan(0.002);
   } else {
     test.info().annotations.push({ type: "note", description: "Every card in the hand was legal this time: no illegal drag." });
   }
