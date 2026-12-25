@@ -66,11 +66,11 @@ describe("wrist hints", () => {
     expect(hintLines(lounging)[0]).toBe("Move to stand up: Left stick, or A");
     expect(hintLines({ ...lounging, dominant: "left" })[0]).toBe("Move to stand up: Right stick, or X");
     expect(hintLines({ ...lounging, locomotion: "teleport" })[0]).toBe("Move to stand up: Left stick forward, or A");
-    expect(hintLines({ ...lounging, controller: false })[0]).toBe("Pinch at the Stand up sign: stand up");
+    expect(hintLines({ ...lounging, controller: false })[0]).toBe("Push your left fist, or pinch at the sign: stand up");
     expect(hintLines(lounging).join(" ")).not.toMatch(/card|drop zone/i);
   });
 
-  it("tracked hands: only what a pinch can do, seated and standing", () => {
+  it("tracked hands: a pinch for the cards, and fists to get about when standing", () => {
     const hands = { ...standing, controller: false };
     expect(hintLines({ ...hands, seated: true })).toEqual([
       "Pinch at a card, pile or token: take it",
@@ -81,15 +81,22 @@ describe("wrist hints", () => {
     expect(hintLines(hands)).toEqual([
       "Point and pinch: press buttons and chairs",
       "Pinch at a thing you touch: take it",
+      "Left fist: push it to walk, far to run",
+      "Right fist: push it sideways to turn",
+      "Right fist forward, then open it: teleport",
+      "Right fist, lifted quickly: jump",
       "Menu button beside you: settings, leave",
-      "Pick up a controller to walk, jump or turn",
     ]);
-    // Hands have no sticks or buttons, whatever the settings say.
+    const other = hintLines({ ...hands, dominant: "left", locomotion: "teleport", jump: false });
+    expect(other).toContain("Right fist forward, then open it: teleport");
+    expect(other).toContain("Left fist: push it sideways to turn");
+    expect(other.join(" ")).not.toMatch(/walk|run|jump/i);
+    // Hands have no sticks or buttons, and at a card table no fists either, whatever the settings say.
     for (const seatedNow of [true, false]) {
       for (const dominant of ["left", "right"] as const) {
         const lines = hintLines({ ...hands, seated: seatedNow, dominant, locomotion: "teleport", jump: false });
         expect(lines.join(" ")).not.toMatch(/stick|Grip|Trigger|\b[ABXY]:/);
-        expect(lines).toEqual(hintLines({ ...hands, seated: seatedNow }));
+        if (seatedNow) expect(lines).toEqual(hintLines({ ...hands, seated: true }));
       }
     }
   });

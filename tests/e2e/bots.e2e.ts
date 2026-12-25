@@ -117,14 +117,18 @@ test("bots sit at the table as avatars in the server's random looks, three walke
     await viewer.page.waitForTimeout(3000);
     const to = await figureAt(viewer.page, id);
     expect(Math.hypot(to.x - from.x, to.z - from.z)).toBeGreaterThan(1.5);
-    // Forward is (-sin ry, -cos ry) (world/layout.ts).
-    await goTo(viewer.page, { ...from, ry: Math.atan2(from.x - to.x, from.z - to.z) });
-    await settle(viewer.page, 300);
-    const [before] = await drawn(viewer.page, id);
-    await settle(viewer.page, 500);
-    const [after] = await drawn(viewer.page, id);
-    expect(after.detail).toBe("near");
-    expect(after.animated).toBeGreaterThan(before.animated);
+    // Its loop turns corners, and a figure out of view is not posed: look at where it is now, again if it has walked off.
+    await expect
+      .poll(async () => {
+        const now = await figureAt(viewer.page, id);
+        // Forward is (-sin ry, -cos ry) (world/layout.ts).
+        await goTo(viewer.page, { ...from, ry: Math.atan2(from.x - now.x, from.z - now.z) });
+        const [before] = await drawn(viewer.page, id);
+        await settle(viewer.page, 300);
+        const [after] = await drawn(viewer.page, id);
+        return after.detail === "near" && after.animated > before.animated;
+      })
+      .toBe(true);
     await viewer.page.screenshot({ path: `client/.e2e-screens/bots/${id}.png` });
   }
 

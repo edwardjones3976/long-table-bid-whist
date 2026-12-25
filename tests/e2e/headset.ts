@@ -13,10 +13,13 @@
  * What the emulator cannot show: how anything feels or looks in a real headset (latency, jitter at 72 to 120 Hz,
  * comfort, buzz strength, real reach). It draws about fifteen frames a second here, on software GL.
  */
+import { createRequire } from "node:module";
 import { expect, type Browser, type Page } from "@playwright/test";
 import { open, openMenu, still, tableOf, type Hand } from "./helpers";
 
 export type Side = "left" | "right";
+/** The small thumb movements a Quest reports for a tracked hand. */
+export type Thumb = "swipe-left" | "swipe-right" | "swipe-forward" | "swipe-backward" | "tap";
 export interface CueEntry {
   cue: string;
   hand: string;
@@ -61,6 +64,8 @@ export interface Hs {
   stick(hand: Side, x: number, y: number): void;
   click(hand: Side, id: string): Promise<void>;
   trackHands(on: boolean): void;
+  fist(hand: Side, closed: boolean): void;
+  thumb(hand: Side, id: Thumb): Promise<void>;
   distance(hand: Side, name: string): number | null;
   startTrace(names: string[]): void;
   stopTrace(): Drawn[];
@@ -122,7 +127,7 @@ function install(): void {
   interface Device {
     installRuntime(options: object): void;
     controllers: Record<Side, Controller>;
-    hands: Record<Side, Controller & { updatePinchValue(value: number): void }>;
+    hands: Record<Side, Controller & { poseId: string; updatePinchValue(value: number): void; updateGestureButton(id: string, value: number): void }>;
     primaryInputMode: "controller" | "hand";
   }
   const w = window as unknown as {
@@ -282,6 +287,15 @@ function install(): void {
       device.primaryInputMode = on ? "hand" : "controller";
       tracked = on;
     },
+    fist(hand: Side, closed: boolean): void {
+      device.hands[hand].poseId = closed ? "fist" : "default";
+    },
+    async thumb(hand: Side, id: string): Promise<void> {
+      device.hands[hand].updateGestureButton(id, 1);
+      await frames(2);
+      device.hands[hand].updateGestureButton(id, 0);
+      await frames(2);
+    },
     /** How far the hand's grip is from a thing's middle. */
     distance(hand: Side, name: string): number | null {
       const target = at(name);
@@ -327,7 +341,7 @@ export const frames = (page: Page, count: number): Promise<void> => hs(page, (h,
 export async function enterHeadset(browser: Browser, name: string): Promise<Page> {
   // As a player gets the game: no text table panel.
   const page = await open(browser, true, false);
-  await page.addInitScript({ path: "node_modules/iwer/build/iwer.min.js" });
+  await page.addInitScript({ path: createRequire(import.meta.url).resolve("iwer/build/iwer.min.js") });
   await page.addInitScript(install);
   await page.reload();
   await page.getByTestId("entry-name").fill(name);
@@ -399,6 +413,10 @@ export async function feedbackFrom(page: Page): Promise<() => Promise<{ cues: Cu
 
 /** Puts tracked hands in place of the controllers, or the controllers back: from then on every helper drives that pair. */
 export const trackHands = (page: Page, on: boolean): Promise<void> => hs(page, (h, value: boolean) => h.trackHands(value), on);
+/** Closes a tracked hand into a fist, or opens it. */
+export const fist = (page: Page, hand: Side, closed: boolean): Promise<void> => hs(page, (h, side: Side, value: boolean) => h.fist(side, value), hand, closed);
+/** One small movement of a tracked hand's thumb. */
+export const thumb = (page: Page, hand: Side, id: Thumb): Promise<void> => hs(page, (h, side: Side, move: Thumb) => h.thumb(side, move), hand, id);
 
 /** Turns a controller off (asleep, out of battery) or back on. */
 export const connect = (page: Page, hand: Side, on: boolean): Promise<void> =>
