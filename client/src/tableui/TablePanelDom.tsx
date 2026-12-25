@@ -2,7 +2,7 @@
  * The table interface as ordinary HTML, outside the canvas: the desktop and
  * accessibility mirror of the in-world table, and what browser tests drive.
  * Hidden in VR. Shows the table I am at, else the one I walked up to or picked.
- * App mounts it only when asked for (the "Text table panel" setting, ?panel=1),
+ * App mounts it for game results, when asked for (the "Text table panel" setting, ?panel=1),
  * while a gamepad is connected (its bumpers step through the panel), or when the
  * 3D view could not start; otherwise the HUD menu shows TablePicker, and picking a
  * table there turns the setting on.
@@ -14,6 +14,7 @@
  * tables-back, table-status, table-error, results, match-time, turn-clock, turn-alert,
  * table-cards, trick, seat-<n>, card-<card id>, and every action button by its id.
  */
+import { useLayoutEffect, useRef } from "react";
 import { TABLES } from "../../../shared/protocol";
 import { useStore } from "../net/store";
 import { local, useLocal } from "../state/local";
@@ -60,14 +61,36 @@ export function TablePanelDom() {
   const summary = useStore((state) => state.room?.tables.find((table) => table.id === tableId));
   const elapsed = useMatchTime(summary);
   const clock = useTurnClock();
+  const panel = useRef<HTMLElement>(null);
+  // A last move can leave the panel scrolled down to its buttons. Reveal the winner once.
+  useLayoutEffect(() => {
+    if (phase === "game-over" && panel.current) panel.current.scrollTop = 0;
+  }, [phase, tableId]);
   if (xrActive) return null;
   if (!description) return <TablePicker />;
   const mine = clock && clock.seat === description.seats.find((seat) => seat.isYou)?.seat ? clock : null;
   const { tableCards } = description;
   const result = resultSummary(description, phase);
   const words = tableWords(tableCards);
+  const buttons = (
+    <div className="buttons" role="group" aria-label="Actions">
+      {description.buttons.map((button) => (
+        <span key={button.id} className="action">
+          <button
+            data-testid={button.id}
+            disabled={button.disabled}
+            aria-describedby={button.disabled && button.reason ? `why-${button.id}` : undefined}
+            onClick={() => void press(button)}
+          >
+            {button.label}
+          </button>
+          {button.disabled && button.reason && <small id={`why-${button.id}`}> {button.reason}</small>}
+        </span>
+      ))}
+    </div>
+  );
   return (
-    <aside className="panel" data-testid="table-panel" aria-label={description.title}>
+    <aside ref={panel} className={result ? "panel match-results" : "panel"} data-testid="table-panel" aria-label={description.title}>
       <h2 data-testid="table-title">{description.title}</h2>
       {description.role === "visitor" && (
         <button data-testid="tables-back" onClick={() => local.set({ focusTable: null })}>
@@ -79,19 +102,18 @@ export function TablePanelDom() {
           Problem: {error}
         </p>
       )}
-      {result && (
-        <section data-testid="results" aria-label="Results">
-          <h3>Game over</h3>
-          <p>
+      <div data-testid="table-status" aria-live="polite">
+        {result && (
+          <section className="winner" data-testid="results" aria-label="Results">
+            <h3>Game over</h3>
             <strong>{result.headline}</strong>
-          </p>
-        </section>
-      )}
-      <ul data-testid="table-status" aria-live="polite">
-        {description.statusLines.map((line, i) => (
-          <li key={i}>{line}</li>
-        ))}
-      </ul>
+            {buttons}
+          </section>
+        )}
+        <ul>
+          {description.statusLines.map((line, i) => line !== result?.headline && <li key={i}>{line}</li>)}
+        </ul>
+      </div>
       {elapsed !== null && (
         <p data-testid="match-time">
           Match time: {clockText(elapsed)}
@@ -154,22 +176,12 @@ export function TablePanelDom() {
           </div>
         </>
       )}
-      <h3>Actions</h3>
-      <div className="buttons">
-        {description.buttons.map((button) => (
-          <span key={button.id} className="action">
-            <button
-              data-testid={button.id}
-              disabled={button.disabled}
-              aria-describedby={button.disabled && button.reason ? `why-${button.id}` : undefined}
-              onClick={() => void press(button)}
-            >
-              {button.label}
-            </button>
-            {button.disabled && button.reason && <small id={`why-${button.id}`}> {button.reason}</small>}
-          </span>
-        ))}
-      </div>
+      {!result && (
+        <>
+          <h3>Actions</h3>
+          {buttons}
+        </>
+      )}
     </aside>
   );
 }

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { Card } from "../../shared/cards";
+import { standardDeck, type Card } from "../../shared/cards";
 import type { GameId, GameView, Seat, SeatInfo, TableId, TableSnapshot, TableSummary } from "../../shared/protocol";
 import { GAMES } from "../../server/games/index";
+import { apply, newMatch, viewFor, type State as BidWhistState } from "../../server/games/bidwhist";
 import { describeTable, toggleSelection, type TableButton, type TableDescription } from "../../client/src/ui/actions";
 import { cardLabel } from "../../client/src/ui/cards";
 
@@ -148,6 +149,39 @@ function playHands(game: GameId, seed: number, hands: number, allowDrop = false)
 }
 
 describe("describeTable while playing", () => {
+  it("includes the kitty in the book totals shown to players and the host through scoring", () => {
+    const summary = summaryOf("bid-whist", {
+      status: "playing",
+      host: { memberId: "host", name: "Dealer", connected: true },
+    });
+    const lines = (state: BidWhistState, seat: Seat | null) =>
+      describeTable({
+        summary,
+        snapshot: snapshotOf("bid-whist", seat, viewFor(state, seat)),
+        meId: seat === null ? "host" : `m${seat}`,
+        selection: [],
+      }).statusLines;
+    const deck = standardDeck(true);
+    let state: BidWhistState = {
+      ...newMatch(deck),
+      phase: "play",
+      turn: 0,
+      contract: { seat: 1, level: 4, direction: "high", noTrump: false, trump: "clubs" },
+      tricksWon: [2, 9],
+      tricksPlayed: 11,
+      kitty: [],
+      // The defenders win the last trick. The declarers make four with nine tricks plus the kitty.
+      hands: [14, 2, 3, 4].map((rank) => [deck.find((card) => card.id === `clubs-${rank}`)!]),
+    };
+    expect(lines(state, null)).toContain("P1 and P3 have 2 books.");
+    expect(lines(state, null)).toContain("P2 and P4 have 10 books, including the kitty.");
+    expect(lines(state, 1)).toContain("You and P4 have 10 books, including the kitty.");
+    for (const seat of SEATS) state = apply(state, seat, { type: "play", cardId: state.hands[seat][0].id });
+    expect(lines(state, null)).toContain("P1 and P3 have 3 books.");
+    expect(lines(state, null)).toContain("P2 and P4 have 10 books, including the kitty.");
+    expect(lines(state, 0)).toContain("P2 and P4 made their bid of 4 (+4 points).");
+  });
+
   it("plays Bid Whist hands through every phase with only the offered moves", () => {
     const pressed = new Set<string>();
     for (let seed = 1; seed <= 25; seed += 1) playHands("bid-whist", seed, 2).forEach((id) => pressed.add(id));
@@ -216,6 +250,8 @@ describe("describeTable while playing", () => {
     expect(button(description, "clear").run).toEqual({ kind: "select-clear" });
     // A stale pick (a card no longer held) is ignored rather than sent.
     expect(describeWith(["not-a-card"]).hand.some((held) => held.selected)).toBe(false);
+    state = engine.apply(state, seat, { type: "discard", cardIds: selection });
+    expect(describeWith([]).statusLines).toContain("You and P4 have 1 book, including the kitty.");
   });
 });
 
