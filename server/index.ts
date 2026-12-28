@@ -29,6 +29,8 @@ export interface GameServerOptions {
   benchMs?: number;
   /** Walker bots per room, up to WALKERS (the default). The browser tests set 0, so none walks through their pictures. */
   walkers?: number;
+  /** A private game: "Create a room" joins the room that is already there, so nobody needs a room code. */
+  oneRoom?: boolean;
 }
 
 export interface GameServer {
@@ -119,7 +121,7 @@ export function createGameServer(options: GameServerOptions = {}): GameServer {
       if (me() !== undefined) throw new Refusal("bad-request", "Leave your current room first");
     }
 
-    on("room:create", ({ name, look }) => (free(), bind(rooms.create(name, look))));
+    on("room:create", ({ name, look }) => (free(), bind(rooms.create(name, look, options.oneRoom))));
     on("room:join", ({ code, name, look }) => (free(), bind(rooms.join(code, name, look))));
     on("room:resume", ({ token }) => {
       const joined = rooms.resume(token);
@@ -181,7 +183,7 @@ const CONTENT_TYPES: Record<string, string> = {
  * not a file there gets index.html so client-side routes load. Add it after
  * createGameServer: Socket.IO answers its own paths and this leaves them alone.
  */
-export function serveStatic(root: string): (req: IncomingMessage, res: ServerResponse) => void {
+export function serveStatic(root: string, oneRoom = false): (req: IncomingMessage, res: ServerResponse) => void {
   const base = resolve(root);
   return (req, res) => {
     if (req.url?.startsWith("/socket.io/")) return;
@@ -202,6 +204,8 @@ export function serveStatic(root: string): (req: IncomingMessage, res: ServerRes
         res.writeHead(200, {
           "Content-Type": CONTENT_TYPES[extname(target).toLowerCase()] ?? "application/octet-stream",
           "X-Content-Type-Options": "nosniff",
+          // The link tool reads this to know whether the other player needs a room code.
+          ...(oneRoom && { "X-One-Room": "1" }),
         });
         if (req.method === "HEAD") {
           stream.destroy();

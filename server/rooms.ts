@@ -231,8 +231,13 @@ export class Rooms {
 
   // ---- membership ----
 
-  /** `look` is cleaned; anything but an object gets a starting look by arrival order. */
-  create(name: unknown, look?: unknown): Joined {
+  /**
+   * `look` is cleaned; anything but an object gets a starting look by arrival order.
+   * `oneRoom`: join the room that is already there, if any.
+   */
+  create(name: unknown, look?: unknown, oneRoom = false): Joined {
+    const [open] = oneRoom ? this.rooms.keys() : [];
+    if (open) return this.join(open, name, look);
     const clean = cleanName(name);
     if (this.rooms.size >= MAX_ROOMS) throw new Refusal("room-full", "The server is full; try again later");
     let code: string;

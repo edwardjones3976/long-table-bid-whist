@@ -910,3 +910,21 @@ describe("static files", () => {
     expect(c.joined!.code).toHaveLength(8);
   });
 });
+
+describe("a private game with one room", () => {
+  it("puts everybody who creates a room in the same one, without a code", async () => {
+    await boot({ oneRoom: true });
+    const [host, guest] = [await client(), await client()];
+    const first = await send(host, "room:create", { name: "Host" });
+    const second = await send(guest, "room:create", { name: "Guest" });
+    expect(first.ok && second.ok).toBe(true);
+    expect(second.code).toBe(first.code);
+    expect(second.memberId).not.toBe(first.memberId);
+  });
+
+  it("is off unless asked for", async () => {
+    await boot();
+    const [a, b] = [await client(), await client()];
+    expect((await send(a, "room:create", { name: "A" })).code).not.toBe((await send(b, "room:create", { name: "B" })).code);
+  });
+});

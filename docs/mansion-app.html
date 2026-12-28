@@ -368,6 +368,7 @@ npm run test:e2e           # builds first, then runs Playwright</code></pre>
 <li>Rooms live in server memory and vanish when the server restarts.</li>
 <li>The music has not been listened to by a person.</li>
 <li>Bots are basic. Each bot move comes 1.5 s after the last change, and 3 s after a finished trick, so players can follow every bot card; <code>BOT_DELAY_MS</code> (0 to 10000) sets the gap (the trick pause is twice it), and 0 makes bots instant. Each room has three walker bots for the demo; <code>WALKERS</code> (0 to 3) sets how many, and the browser tests run with none except the bots and party tests.</li>
+<li>For a private game behind a locked link, <code>ONE_ROOM=1</code> makes Create a room join the room that is already there, so nobody needs a room code. It is off by default. Never set it on a public server: strangers would land in the same room.</li>
 <li>No review yet by a different AI provider.</li>
 <li>Last run on 2026-12-25, on software graphics: <code>npm run typecheck</code> clean, <code>npm test</code> 858 of 858 passed, and all 56 browser tests passed, in two runs: 44 in the first, and in the second the 12 that had failed because the emulator's file was not found from another folder or a screenshot could not be taken. The suite descriptions above come from the test names.</li>
 </ul>
