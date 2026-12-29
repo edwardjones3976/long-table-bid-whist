@@ -249,6 +249,8 @@ npm run test:e2e           # builds first, then runs Playwright</code></pre>
 <li><strong>Not colour only.</strong> The connection badge uses a different shape and words for each state. Each table's status board uses a different outline shape per status (available, lobby, playing, results) as well as colour. The HTML table panel (off by default; it shows when a game ends, with Menu, Settings, Text table panel, after picking a table from the Menu's list, with <code>?panel=1</code>, while a gamepad is connected, or when the 3D view fails; hidden in VR) names every card in words, marks picked cards with a check mark, marks whose turn it is with an arrow, and explains why a disabled button is disabled.</li>
 <li><strong>Leaving.</strong> At a table, press <strong>Leave table</strong> (in a running match it reads "Leave table (a bot takes your seat)"). To leave the room, press <strong>Leave room</strong> in the Menu. Closing the tab holds your seat for 60 seconds.</li>
 <li><strong>Invite.</strong> "Copy invite link" copies a link with <code>?room=CODE</code>; if the browser blocks the clipboard the link is shown to copy by hand.</li>
+<li><strong>Name in the link.</strong> Add <code>?name=Ann</code> (or <code>&amp;name=Ann</code> after a room code) and the name box is already filled in, so a headset needs no typing. Give each player their own link. The copied invite link never carries a name.</li>
+<li><strong>Screen stays on.</strong> While you are in a room the page asks the phone to keep its screen on. The phone may refuse, for example when its battery is low.</li>
 </ul>
 
 <h2 id="world">6. The world</h2>
@@ -368,7 +370,8 @@ npm run test:e2e           # builds first, then runs Playwright</code></pre>
 <li>Rooms live in server memory and vanish when the server restarts.</li>
 <li>The music has not been listened to by a person.</li>
 <li>Bots are basic. Each bot move comes 1.5 s after the last change, and 3 s after a finished trick, so players can follow every bot card; <code>BOT_DELAY_MS</code> (0 to 10000) sets the gap (the trick pause is twice it), and 0 makes bots instant. Each room has three walker bots for the demo; <code>WALKERS</code> (0 to 3) sets how many, and the browser tests run with none except the bots and party tests.</li>
-<li>For a private game behind a locked link, <code>ONE_ROOM=1</code> makes Create a room join the room that is already there, so nobody needs a room code. It is off by default. Never set it on a public server: strangers would land in the same room.</li>
+<li>For a private game behind a locked link, <code>ONE_ROOM=1</code> puts everybody in one room, so nobody needs a room code: the entry screen shows only <strong>Join the table</strong> and hides the code box. It is off by default. Never set it on a public server: strangers would land in the same room.</li>
+<li>The server's output has a line for each refused request or connection: the time and the reason, never a name, code, card or address. It writes at most 60 a minute.</li>
 <li>No review yet by a different AI provider.</li>
 <li>Last run on 2026-12-25, on software graphics: <code>npm run typecheck</code> clean, <code>npm test</code> 858 of 858 passed, and all 56 browser tests passed, in two runs: 44 in the first, and in the second the 12 that had failed because the emulator's file was not found from another folder or a screenshot could not be taken. The suite descriptions above come from the test names.</li>
 </ul>

@@ -236,6 +236,8 @@ export interface ClientEvents {
 }
 
 export interface ServerEvents {
+  /** Sent on every connection. `oneRoom`: "room:create" joins the room that is already there, so the page asks for no code. */
+  mode: (payload: { oneRoom: boolean }) => void;
   room: (snapshot: RoomSnapshot) => void;
   table: (snapshot: TableSnapshot) => void;
   /**

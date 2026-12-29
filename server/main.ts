@@ -19,7 +19,7 @@ const turnMs = fromEnv("TURN_SECONDS", 600, 45) * 1000;
 const walkers = Math.floor(fromEnv("WALKERS", WALKERS, WALKERS));
 /** ONE_ROOM=1 puts everybody who creates a room in the same one. Only for a private game behind a locked link. */
 const oneRoom = process.env.ONE_ROOM === "1";
-const { http } = createGameServer({ botDelayMs, trickPauseMs: botDelayMs * 2, turnMs, walkers, oneRoom });
+const { http } = createGameServer({ botDelayMs, trickPauseMs: botDelayMs * 2, turnMs, walkers, oneRoom, log: console.log });
 // Resolved from the folder the server is started in, which is the project root for every npm script.
 http.on(
   "request",

@@ -1,7 +1,7 @@
 /**
  * The connection to the room server and everything it has told us.
  *
- *   net.getState()                 { connection, room, table, poses, gestures, tosses, lastError, me, roomAt, tableAt }
+ *   net.getState()                 { connection, oneRoom, room, table, poses, gestures, tosses, lastError, me, roomAt, tableAt }
  *   useStore((s) => s.room)        React hook; re-renders only when the selected value changes
  *   net.createRoom(name) ...       every action resolves to the server's Reply and never rejects;
  *                                  a refusal also lands in state.lastError as a sentence for the person
@@ -55,6 +55,8 @@ export interface Tossed extends Toss {
 
 export interface NetState {
   connection: Connection;
+  /** The server keeps one room for everybody, so nobody needs a room code. */
+  oneRoom: boolean;
   room: RoomSnapshot | null;
   /** My table as only I may see it (my hand); null when I am not at a table. */
   table: TableSnapshot | null;
@@ -164,6 +166,7 @@ export function amManager(state: NetState = net.getState()): boolean {
 export function createNet(connect: () => ClientSocket = () => io({ transports: ["websocket", "polling"] })) {
   let state: NetState = {
     connection: "connecting",
+    oneRoom: false,
     room: null,
     table: null,
     poses: {},
@@ -260,6 +263,7 @@ export function createNet(connect: () => ClientSocket = () => io({ transports: [
       } else set({ connection: "reconnecting" });
     });
     opened.on("connect_error", () => set({ connection: everOnline ? "reconnecting" : "offline" }));
+    opened.on("mode", ({ oneRoom }) => set({ oneRoom }));
     opened.on("room", (incoming) => {
       if (leftAs !== null && incoming.you === leftAs) return;
       let room = incoming;

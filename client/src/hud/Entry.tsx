@@ -10,7 +10,10 @@ import "./entry.css";
 
 const NAME_KEY = "mansion.name";
 
-function savedName(): string {
+/** A link can carry the name (?name=Ann), so nobody has to type in a headset; otherwise the one from the last visit. */
+function startingName(): string {
+  const given = (new URLSearchParams(location.search).get("name") ?? "").replace(/\p{Cc}/gu, "").trim();
+  if (given) return [...given].slice(0, MAX_NAME_LENGTH).join("").trim();
   try {
     return localStorage.getItem(NAME_KEY)?.slice(0, MAX_NAME_LENGTH) ?? "";
   } catch {
@@ -23,16 +26,18 @@ export function cleanCode(text: string): string {
   return [...text.toUpperCase()].filter((ch) => ROOM_CODE_ALPHABET.includes(ch)).join("").slice(0, ROOM_CODE_LENGTH);
 }
 
-/** The first screen: say who you are, then host a new room or join one by its code. */
+/** The first screen: say who you are, then host a new room or join one by its code. A server with one room needs no code. */
 export function Entry() {
   const error = useStore((state) => state.lastError);
+  const oneRoom = useStore((state) => state.oneRoom);
   const theme = useLocal((state) => state.theme);
   const still = useLocal((state) => state.comfort.reducedMotion);
   const look = useMyLook();
-  const [name, setName] = useState(savedName);
+  const [name, setName] = useState(startingName);
   // An invite link carries ?room=CODE.
-  const [invited] = useState(() => cleanCode(new URLSearchParams(location.search).get("room") ?? ""));
-  const [code, setCode] = useState(invited);
+  const [linked] = useState(() => cleanCode(new URLSearchParams(location.search).get("room") ?? ""));
+  const invited = oneRoom ? "" : linked;
+  const [code, setCode] = useState(linked);
   const [busy, setBusy] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
@@ -56,8 +61,8 @@ export function Entry() {
 
   const host = (
     <section key="host" className="way" aria-labelledby="way-host">
-      <h2 id="way-host">Host a room</h2>
-      <p>Start a new room, then share its code or invite link from the Menu.</p>
+      <h2 id="way-host">{oneRoom ? "Play together" : "Host a room"}</h2>
+      <p>{oneRoom ? "Everybody with this link lands in the same room. No code needed." : "Start a new room, then share its code or invite link from the Menu."}</p>
       <button
         type="button"
         className={invited ? undefined : "primary"}
@@ -65,7 +70,7 @@ export function Entry() {
         disabled={busy}
         onClick={(event) => void enter(event, "create")}
       >
-        Create a room
+        {oneRoom ? "Join the table" : "Create a room"}
       </button>
     </section>
   );
@@ -125,7 +130,7 @@ export function Entry() {
             </p>
           )}
 
-          <form onSubmit={(event) => void enter(event, code ? "join" : "create")}>
+          <form onSubmit={(event) => void enter(event, code && !oneRoom ? "join" : "create")}>
             <label htmlFor="entry-name">Your name</label>
             <input
               id="entry-name"
@@ -146,7 +151,7 @@ export function Entry() {
             </div>
             <div className="ways">
               {/* Invited: joining comes first, in reading and keyboard order too. */}
-              {invited ? [join, host] : [host, join]}
+              {oneRoom ? host : invited ? [join, host] : [host, join]}
             </div>
             {/* Enter in a field submits the form: join when a code is typed, otherwise create. */}
             <button type="submit" hidden />

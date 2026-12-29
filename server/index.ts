@@ -31,6 +31,8 @@ export interface GameServerOptions {
   walkers?: number;
   /** A private game: "Create a room" joins the room that is already there, so nobody needs a room code. */
   oneRoom?: boolean;
+  /** Gets a line for each refused request or connection: the time and the reason, never a name, code, card or address. */
+  log?: (line: string) => void;
 }
 
 export interface GameServer {
@@ -45,11 +47,26 @@ function allowedOrigins(): string[] {
   return [...fromEnv, ...dev];
 }
 
+/** Refusals logged per minute, so a flood of them cannot fill the log. */
+const LOG_LINES = 60;
+
 /** `options` are for tests; none of them is reachable from any network message. */
 export function createGameServer(options: GameServerOptions = {}): GameServer {
   const { burst, perSecond } = options.rateLimit ?? { burst: 60, perSecond: 20 };
   const origins = allowedOrigins();
   const http = createServer();
+
+  let lines = 0;
+  let minute = 0;
+  /** `reason` is only ever text written in the server, nothing a visitor sent. */
+  function logRefusal(what: string, reason: string): void {
+    const now = Date.now();
+    if (now - minute >= 60_000) [minute, lines] = [now, 0];
+    lines += 1;
+    if (lines <= LOG_LINES) options.log?.(`${new Date(now).toISOString()} refused ${what}: ${reason}`);
+    else if (lines === LOG_LINES + 1) options.log?.(`${new Date(now).toISOString()} more refusals this minute are not logged`);
+  }
+
   const io = new Server(http, {
     maxHttpBufferSize: 16 * 1024,
     cors: { origin: origins },
@@ -66,7 +83,9 @@ export function createGameServer(options: GameServerOptions = {}): GameServer {
       } catch {
         // an unparseable Origin is refused
       }
-      done(null, origin === undefined || same || origins.includes(origin));
+      const allowed = origin === undefined || same || origins.includes(origin);
+      if (!allowed) logRefusal("connection", "the page is not from an allowed address");
+      done(null, allowed);
     },
   });
 
@@ -81,6 +100,7 @@ export function createGameServer(options: GameServerOptions = {}): GameServer {
     let tokens = burst;
     let refilled = Date.now();
     const me = (): string | undefined => socket.data.memberId;
+    socket.emit("mode", { oneRoom: options.oneRoom === true });
 
     /** Runs a handler, always answers the ack, and never lets one socket crash the server. */
     function on(event: string, handler: (payload: any) => object | void): void {
@@ -92,13 +112,23 @@ export function createGameServer(options: GameServerOptions = {}): GameServer {
         const now = Date.now();
         tokens = Math.min(burst, tokens + ((now - refilled) / 1000) * perSecond);
         refilled = now;
-        if (tokens < 1) return reply(no("rate-limited", "Too many requests; slow down"));
+        if (tokens < 1) {
+          logRefusal(event, "rate-limited, too many requests");
+          return reply(no("rate-limited", "Too many requests; slow down"));
+        }
         tokens -= 1;
         try {
           reply(handler(payload) ?? { ok: true });
         } catch (error) {
-          if (error instanceof Refusal) return reply(no(error.code, error.message));
-          if (error instanceof RuleError) return reply(no("illegal", error.message));
+          if (error instanceof Refusal) {
+            logRefusal(event, `${error.code}, ${error.message}`);
+            return reply(no(error.code, error.message));
+          }
+          if (error instanceof RuleError) {
+            // The rule's own words can tell what is in a hand, so they stay out of the log.
+            logRefusal(event, "illegal");
+            return reply(no("illegal", error.message));
+          }
           console.error(`${event} failed:`, error instanceof Error ? error.message : "unknown error");
           reply(no("internal", "Server error"));
         }

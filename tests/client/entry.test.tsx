@@ -4,6 +4,7 @@ import { cleanCode, Entry } from "../../client/src/hud/Entry";
 import { net } from "../../client/src/net/store";
 import { Hud } from "../../client/src/hud/Hud";
 import { local } from "../../client/src/state/local";
+import { MAX_NAME_LENGTH } from "../../shared/protocol";
 
 afterEach(() => {
   cleanup();
@@ -52,6 +53,29 @@ describe("entry screen", () => {
     expect(screen.getByTestId("entry-invite").textContent).toContain("WXYZ2345");
     expect(screen.getByRole("button", { name: "Join with a code" }).className).toBe("primary");
     expect(screen.getByRole("button", { name: "Create a room" }).className).toBe("");
+  });
+
+  it("asks for no code when the server has one room, even on an old invite link", () => {
+    history.replaceState(null, "", "/?room=wxyz2345&name=Ann");
+    const state = vi.spyOn(net, "getState").mockReturnValue({ ...net.getState(), oneRoom: true });
+    const create = vi.spyOn(net, "createRoom").mockResolvedValue(undefined as never);
+    render(<Entry />);
+    expect(screen.queryByTestId("entry-invite")).toBeNull();
+    expect(screen.queryByLabelText("Room code from a friend")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create a room" })).toBeNull();
+    const button = screen.getByRole("button", { name: "Join the table" });
+    expect(button.className).toBe("primary");
+    // Enter in the name field does the same as the button.
+    fireEvent.submit(screen.getByLabelText("Your name"));
+    expect(create).toHaveBeenCalledWith("Ann");
+    create.mockRestore();
+    state.mockRestore();
+  });
+
+  it("takes the name from the link, trimmed and no longer than a name may be", () => {
+    history.replaceState(null, "", `/?name=${encodeURIComponent("  \n" + "x".repeat(100))}`);
+    render(<Entry />);
+    expect((screen.getByLabelText("Your name") as HTMLInputElement).value).toBe("x".repeat(MAX_NAME_LENGTH));
   });
 
   it("remembers the name from the last visit", () => {

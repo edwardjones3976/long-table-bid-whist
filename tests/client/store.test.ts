@@ -67,6 +67,16 @@ const snapshot: TableSnapshot = { tableId: "spades-1", game: "spades", revision:
 beforeEach(() => sessionStorage.clear());
 
 describe("net store", () => {
+  it("follows what the server says about having one room", () => {
+    const fake = fakeSocket(() => joined);
+    const net = createNet(() => fake.socket);
+    net.open();
+    fake.connect();
+    expect(net.getState().oneRoom).toBe(false);
+    fake.serve("mode", { oneRoom: true });
+    expect(net.getState().oneRoom).toBe(true);
+  });
+
   it("joins, keeps the token for this tab only, and follows snapshots", async () => {
     const fake = fakeSocket(() => joined);
     const net = createNet(() => fake.socket);

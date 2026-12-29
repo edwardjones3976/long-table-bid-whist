@@ -8,6 +8,7 @@ import { Entry } from "./hud/Entry";
 import { Hint, Hud } from "./hud/Hud";
 import { mySeat, myTable, net, useStore } from "./net/store";
 import { local, useLocal } from "./state/local";
+import { useAwake } from "./state/awake";
 import { useActiveTableId, useTableDescription } from "./state/table";
 import { xrStore } from "./state/xr";
 import { useTurnCues } from "./tableui/clock";
@@ -147,6 +148,7 @@ function Mansion() {
 
 export default function App() {
   const inRoom = useStore((state) => state.room !== null);
+  useAwake(inRoom);
   useEffect(() => {
     net.open();
   }, []);

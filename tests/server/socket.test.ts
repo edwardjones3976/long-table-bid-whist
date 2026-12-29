@@ -911,7 +911,43 @@ describe("static files", () => {
   });
 });
 
+describe("the refusal log", () => {
+  it("gives the time and the reason, never a name, a code or a foreign address, and is capped", async () => {
+    const lines: string[] = [];
+    await boot({ log: (line) => lines.push(line) });
+    const c = await client();
+    await send(c, "room:join", { code: "WXYZ2345", name: "Zelda" });
+    await send(c, "room:create", { name: "Zelda".repeat(50) });
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/^\d{4}-\d\d-\d\dT[\d:.]+Z refused room:join: no-such-room, No room has that code$/);
+    expect(lines[1]).toContain("refused room:create: bad-request");
+
+    const { port } = server.http.address() as AddressInfo;
+    const stranger = connect(`http://localhost:${port}`, { transports: ["websocket"], forceNew: true, reconnection: false, extraHeaders: { Origin: "https://elsewhere.example" } });
+    await new Promise((resolve) => stranger.once("connect_error", resolve));
+    stranger.close();
+    expect(lines[2]).toContain("refused connection:");
+    expect(lines.join()).not.toMatch(/Zelda|WXYZ|elsewhere/);
+
+    for (let i = 0; i < 100; i += 1) await send(c, "table:stand");
+    expect(lines).toHaveLength(61);
+    expect(lines[60]).toContain("not logged");
+  });
+});
+
 describe("a private game with one room", () => {
+  it("tells each page which kind of server it is", async () => {
+    for (const oneRoom of [true, undefined]) {
+      await boot({ oneRoom });
+      const { port } = server.http.address() as AddressInfo;
+      const socket = connect(`http://localhost:${port}`, { transports: ["websocket"], forceNew: true, reconnection: false });
+      expect(await new Promise((resolve) => socket.once("mode", resolve))).toEqual({ oneRoom: oneRoom === true });
+      socket.close();
+      await server.io.close();
+    }
+  });
+
+
   it("puts everybody who creates a room in the same one, without a code", async () => {
     await boot({ oneRoom: true });
     const [host, guest] = [await client(), await client()];
