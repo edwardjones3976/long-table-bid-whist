@@ -21,13 +21,20 @@ export async function ownServer(env: Record<string, string>): Promise<void> {
   test.beforeAll(async () => {
     server = spawn(process.execPath, ["--import", "tsx", "server/main.ts"], {
       env: { ...process.env, PORT: String(port), BOT_DELAY_MS: "0", TURN_SECONDS: "0", WALKERS: "0", ...env },
-      stdio: "ignore",
+      stdio: ["ignore", "ignore", "pipe"],
     });
+    // After a failed test Playwright starts a fresh server, so one that ended by itself has to say so here.
+    server.stderr!.on("data", (text) => console.error(`own server: ${text}`));
+    server.once("exit", (code, signal) => server && console.error(`own server ended by itself: code ${code}, signal ${signal}`));
     await expect
       .poll(() => fetch(base).then((response) => response.ok, () => false), { timeout: 60_000 })
       .toBe(true);
   });
-  test.afterAll(() => void server?.kill());
+  test.afterAll(() => {
+    const running = server;
+    server = null;
+    running?.kill();
+  });
 }
 
 export interface Mansion {
