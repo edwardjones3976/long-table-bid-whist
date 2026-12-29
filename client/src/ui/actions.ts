@@ -581,7 +581,10 @@ export function describeTable(input: TableInput): TableDescription {
     ...summary.seats.filter((info) => info.occupant === "human" && !info.connected).map((info) => info.name ?? "A player"),
     ...(summary.host && !summary.host.connected ? [summary.host.name] : []),
   ];
-  if (away.length) statusLines.push(`${list(away)} lost connection; the place is held for about a minute.`);
+  // As the server does it (LOBBY_HOLD_MS): after a match only the manager's place opens early.
+  const managerAway = [...summary.seats, summary.host].some((info) => info?.memberId === summary.managerId && !info.connected);
+  const soon = summary.status === "lobby" || (summary.status === "results" && managerAway);
+  if (away.length) statusLines.push(`${list(away)} lost connection; the place ${soon ? "opens up soon" : "is held for a while"}.`);
   if (summary.host && role !== "host") statusLines.push(`${summary.host.name} is the host.`);
   if (role !== "visitor") {
     buttons.push({

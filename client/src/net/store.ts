@@ -22,6 +22,7 @@ import { io, type Socket } from "socket.io-client";
 import type { GestureId, Look } from "../../../shared/avatar";
 import {
   MAX_STRIKES,
+  ONE_ROOM_META,
   type ClientEvents,
   type Joined,
   type Pose,
@@ -166,7 +167,7 @@ export function amManager(state: NetState = net.getState()): boolean {
 export function createNet(connect: () => ClientSocket = () => io({ transports: ["websocket", "polling"] })) {
   let state: NetState = {
     connection: "connecting",
-    oneRoom: false,
+    oneRoom: document.querySelector(`meta[name="${ONE_ROOM_META}"]`) !== null,
     room: null,
     table: null,
     poses: {},

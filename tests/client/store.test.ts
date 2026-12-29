@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { LOOK_VERSION, STARTING_LOOKS } from "../../shared/avatar";
 import { myLook } from "../../client/src/state/look";
-import type { Reply, RoomSnapshot, TableSnapshot, TableSummary } from "../../shared/protocol";
+import { ONE_ROOM_META, type Reply, type RoomSnapshot, type TableSnapshot, type TableSummary } from "../../shared/protocol";
 import { amManager, createNet, mySeat, myTable, withoutMeAt, type ClientSocket } from "../../client/src/net/store";
 import { describeTable } from "../../client/src/ui/actions";
 
@@ -75,6 +75,18 @@ describe("net store", () => {
     expect(net.getState().oneRoom).toBe(false);
     fake.serve("mode", { oneRoom: true });
     expect(net.getState().oneRoom).toBe(true);
+  });
+
+  it("knows a server with one room by its page, before any connection, and still follows the server", () => {
+    document.head.innerHTML = `<meta name="${ONE_ROOM_META}">`;
+    const fake = fakeSocket(() => joined);
+    const net = createNet(() => fake.socket);
+    document.head.innerHTML = "";
+    expect(net.getState().oneRoom).toBe(true);
+    net.open();
+    fake.connect();
+    fake.serve("mode", { oneRoom: false });
+    expect(net.getState().oneRoom).toBe(false);
   });
 
   it("joins, keeps the token for this tab only, and follows snapshots", async () => {

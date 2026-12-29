@@ -13,6 +13,7 @@ import { STARTING_LOOKS } from "../../shared/avatar";
 import {
   GAME_IDS,
   MAX_ROOM_MEMBERS,
+  ONE_ROOM_META,
   ROOM_CODE_ALPHABET,
   type Joined,
   type RoomSnapshot,
@@ -709,6 +710,113 @@ describe("reconnecting", () => {
     await until(() => summaryOf(t.players[0], t.tableId).seats[1].occupant === "open", "the hold to expire");
     expect(lastRoom(t.players[0]).members).toHaveLength(1);
   });
+
+  describe("a place nobody comes back to", () => {
+    const tableId = "spades-1";
+    /** Ann (seat 0, the manager) and Bea (seat 1) at a table on a long hold, with a clock the test moves; what each is sent is kept. */
+    function lobby() {
+      vi.useFakeTimers();
+      const sent: { to: string; event: string; payload: any }[] = [];
+      const rooms = new Rooms((to, event, payload) => sent.push({ to, event, payload }), { holdMs: 15 * 60_000, walkers: 0 });
+      const { code, memberId: ann } = rooms.create("Ann");
+      const { memberId: bea } = rooms.join(code, "Bea");
+      for (const id of [ann, bea]) {
+        rooms.connected(id);
+        rooms.sit(id, { tableId, role: "player" });
+        rooms.ready(id, true);
+      }
+      const at = rooms.rooms.get(code)!.tables.find((t) => t.id === tableId)!;
+      const names = () => at.seats.map((seat) => seat?.member.name ?? null);
+      return { rooms, sent, code, ann, bea, at, names };
+    }
+
+    it("opens before a match after 20 seconds, so the same person can sit there again from another device", () => {
+      const { rooms, sent, code, ann, bea, names } = lobby();
+      try {
+        rooms.disconnected(ann);
+        vi.advanceTimersByTime(19_900);
+        expect(names()).toEqual(["Ann", "Bea", null, null]);
+        // Ann manages the table, so until then Bea cannot start either.
+        expect(() => rooms.start(bea)).toThrow("Only the table's manager");
+        const { memberId: headset } = rooms.join(code, "Ann");
+        rooms.connected(headset);
+        expect(() => rooms.sit(headset, { tableId, role: "player", seat: 0 })).toThrow("That seat is taken");
+        vi.advanceTimersByTime(200);
+        expect(names()).toEqual([null, "Bea", null, null]);
+        expect(sent.filter(({ to, event }) => to === bea && event === "room").at(-1)!.payload.tables.find((t: { id: string }) => t.id === tableId).managerId).toBe(bea);
+        expect(rooms.sit(headset, { tableId, role: "player", seat: 0 })).toEqual({ seat: 0 });
+        // The first Ann is still in the room, and is told once why she is standing.
+        const told = () => sent.filter(({ to, event }) => to === ann && event === "table:left");
+        expect(told()).toEqual([]);
+        rooms.connected(ann);
+        rooms.connected(ann);
+        expect(told().map(({ payload }) => payload)).toEqual([{ tableId, reason: expect.stringContaining("You lost connection") }]);
+      } finally {
+        rooms.close();
+      }
+    });
+
+    it("is kept for somebody back in time, and for somebody who is alone in the room", () => {
+      const { rooms, ann, bea, names } = lobby();
+      try {
+        rooms.disconnected(ann);
+        vi.advanceTimersByTime(15_000);
+        rooms.connected(ann);
+        rooms.disconnected(ann);
+        vi.advanceTimersByTime(15_000);
+        expect(names()).toEqual(["Ann", "Bea", null, null]);
+        rooms.connected(ann);
+        rooms.leave(bea);
+        rooms.disconnected(ann);
+        vi.advanceTimersByTime(60_000);
+        expect(names()).toEqual(["Ann", null, null, null]);
+      } finally {
+        rooms.close();
+      }
+    });
+
+    it("is kept through a match; after it only the manager's opens, so somebody can start a new game", () => {
+      const { rooms, ann, bea, at, names } = lobby();
+      try {
+        rooms.start(ann);
+        rooms.disconnected(ann);
+        vi.advanceTimersByTime(60_000);
+        expect(names()).toEqual(["Ann", "Bea", null, null]);
+        at.match!.state!.phase = "game-over";
+        rooms.connected(ann);
+        rooms.disconnected(bea);
+        vi.advanceTimersByTime(60_000);
+        expect(names()).toEqual(["Ann", "Bea", null, null]);
+        rooms.connected(bea);
+        rooms.disconnected(ann);
+        vi.advanceTimersByTime(21_000);
+        expect(names()).toEqual([null, "Bea", null, null]);
+        rooms.reset(bea);
+        expect(at.match).toBeNull();
+      } finally {
+        rooms.close();
+      }
+    });
+
+    it("opens for one absent manager after another, the host first, until the table is free", () => {
+      const { rooms, code, ann, bea, at, names } = lobby();
+      try {
+        const [host, watcher] = ["Host", "Watcher"].map((name) => rooms.join(code, name).memberId);
+        for (const id of [host, watcher]) rooms.connected(id);
+        rooms.sit(host, { tableId, role: "host" });
+        rooms.start(host);
+        at.match!.state!.phase = "game-over";
+        for (const id of [ann, bea, host]) rooms.disconnected(id);
+        vi.advanceTimersByTime(19_900);
+        expect([at.host?.name, ...names()]).toEqual(["Host", "Ann", "Bea", null, null]);
+        vi.advanceTimersByTime(1000);
+        expect([at.host, at.match, ...names()]).toEqual([null, null, null, null, null, null]);
+        expect(rooms.sit(watcher, { tableId, role: "player" })).toEqual({ seat: 0 });
+      } finally {
+        rooms.close();
+      }
+    });
+  });
 });
 
 describe("turn clock", () => {
@@ -908,6 +1016,22 @@ describe("static files", () => {
     // Socket.IO still answers its own paths.
     const c = await enter("Ada");
     expect(c.joined!.code).toHaveLength(8);
+  });
+
+  it("marks the page, and only the page, of a server with one room", async () => {
+    const root = mkdtempSync(join(tmpdir(), "room-static-"));
+    const page = "<!doctype html><html><head><title>home</title></head></html>";
+    writeFileSync(join(root, "index.html"), page);
+    writeFileSync(join(root, "app.js"), "'<head>'");
+    for (const oneRoom of [true, false]) {
+      await boot();
+      server.http.on("request", serveStatic(root, oneRoom));
+      const marked = oneRoom ? page.replace("<head>", `<head><meta name="${ONE_ROOM_META}">`) : page;
+      for (const path of ["/", "/index.html", "/some/client/route"]) expect(await fetchPath(path)).toEqual({ status: 200, type: "text/html; charset=utf-8", body: marked });
+      expect(await fetchPath("/", "HEAD")).toMatchObject({ status: 200, body: "" });
+      expect((await fetchPath("/app.js")).body).toBe("'<head>'");
+      await server.io.close();
+    }
   });
 });
 

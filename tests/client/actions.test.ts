@@ -346,7 +346,13 @@ describe("describeTable before play", () => {
   it("says who lost connection", () => {
     const summary = summaryOf("tonk", { seats: [human(0), { ...human(1), connected: false }, open, open] });
     const description = describeTable({ summary, snapshot: snapshotOf("tonk", 0, null, 0), meId: "m0", selection: [] });
-    expect(description.statusLines.join(" ")).toContain("P2 lost connection");
+    expect(description.statusLines.join(" ")).toContain("P2 lost connection; the place opens up soon.");
+    // During a match a place is held; after one only the manager's opens early.
+    const said = (status: TableSummary["status"], managerId: string) =>
+      describeTable({ summary: { ...summary, status, managerId }, snapshot: snapshotOf("tonk", 0, null, 0), meId: "m0", selection: [] }).statusLines.join(" ");
+    expect(said("playing", "m1")).toContain("is held for a while");
+    expect(said("results", "m0")).toContain("is held for a while");
+    expect(said("results", "m1")).toContain("opens up soon");
     expect(description.seats[1]).toMatchObject({ connected: false, name: "P2", team: null });
   });
 });

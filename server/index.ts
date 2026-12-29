@@ -2,12 +2,12 @@
  * Socket.IO front for the room protocol in shared/protocol.ts. Binds each room
  * member to one live socket; the room and table rules live in rooms.ts.
  */
-import { createReadStream, stat } from "node:fs";
+import { createReadStream, readFile, stat } from "node:fs";
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
 import { extname, join, resolve, sep } from "node:path";
 import { Server, type Socket } from "socket.io";
 import type { Card } from "../shared/cards";
-import type { Joined } from "../shared/protocol";
+import { ONE_ROOM_META, type Joined } from "../shared/protocol";
 import { RuleError } from "./games/game";
 import { Refusal, Rooms } from "./rooms";
 
@@ -228,15 +228,21 @@ export function serveStatic(root: string, oneRoom = false): (req: IncomingMessag
     if (file.includes("\0") || (file !== base && !file.startsWith(base + sep))) return void end(403);
     stat(file, (error, stats) => {
       const target = !error && stats.isFile() ? file : join(base, "index.html");
+      const headers = {
+        "Content-Type": CONTENT_TYPES[extname(target).toLowerCase()] ?? "application/octet-stream",
+        "X-Content-Type-Options": "nosniff",
+        // The link tool reads this to know whether the other player needs a room code.
+        ...(oneRoom && { "X-One-Room": "1" }),
+      };
+      if (oneRoom && extname(target).toLowerCase() === ".html") {
+        return readFile(target, "utf8", (failed, page) =>
+          failed ? end(404) : res.writeHead(200, headers).end(page.replace("<head>", `<head><meta name="${ONE_ROOM_META}">`)),
+        );
+      }
       const stream = createReadStream(target);
       stream.once("error", () => (res.headersSent ? res.destroy() : end(404)));
       stream.once("open", () => {
-        res.writeHead(200, {
-          "Content-Type": CONTENT_TYPES[extname(target).toLowerCase()] ?? "application/octet-stream",
-          "X-Content-Type-Options": "nosniff",
-          // The link tool reads this to know whether the other player needs a room code.
-          ...(oneRoom && { "X-One-Room": "1" }),
-        });
+        res.writeHead(200, headers);
         if (req.method === "HEAD") {
           stream.destroy();
           res.end();

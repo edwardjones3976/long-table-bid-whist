@@ -34,6 +34,10 @@ export const ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 export const MAX_NAME_LENGTH = 20;
 /** How long a disconnected member keeps their place before a bot takes their seat and they leave the room. */
 export const SEAT_HOLD_MS = 60_000;
+/** How long they keep a place before a match, or the manager's after one, while somebody else is in the room: nobody should wait longer to play. */
+export const LOBBY_HOLD_MS = 20_000;
+/** The name of the <meta> tag a server with one room puts in the page, so the first screen is right before the "mode" event comes. */
+export const ONE_ROOM_META = "one-room";
 /** Turns a person may run out of time on in one match; the last one passes their seat to a bot. */
 export const MAX_STRIKES = 3;
 /** How long a person removed for time twice in one room may not sit or host at any table. */

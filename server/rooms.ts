@@ -8,6 +8,7 @@ import { cleanLook, gestureNow, HAND_HEIGHT, HAND_REACH, HEAD_TURN, isGesture, s
 import type { Card } from "../shared/cards";
 import {
   BENCH_MS,
+  LOBBY_HOLD_MS,
   MAX_NAME_LENGTH,
   MAX_ROOM_MEMBERS,
   MAX_STRIKES,
@@ -64,6 +65,9 @@ interface Member {
   gestureTimes: number[];
   tossTimes: number[];
   hold: NodeJS.Timeout | null;
+  /** When the connection dropped (Date.now() time), and the word of a lost place that found nobody there, for when they are back. */
+  goneAt: number;
+  missed: Parameters<ServerEvents["table:left"]>[0] | null;
   /** Times this member was taken off a table for running out of time, and when their bench ends (Date.now() time). */
   // shortcut: kept on the member, so leaving and rejoining the room starts both afresh; key them by a stable identity if that is abused.
   removals: number;
@@ -102,6 +106,7 @@ const SEATS: readonly Seat[] = [0, 1, 2, 3];
 const POSE_LIMIT = 200;
 /** Someone back from a dropped connection for less than this at their deadline counts as away. */
 const RETURN_GRACE_MS = 10_000;
+const GONE = "You lost connection, so your place at the table was opened up. You can take a seat again before the next game.";
 // shortcut: a global cap, so about 500 held-open sockets can block new rooms; upgrade to a per-IP room limit if that is abused.
 export const MAX_ROOMS = 500;
 const LOOK_RATE = { max: 5, ms: 10_000 };
@@ -217,7 +222,10 @@ export class Rooms {
     this.benchMs = options.benchMs ?? BENCH_MS;
     this.walkers = Math.min(options.walkers ?? WALKERS, WALKERS);
     this.pace = { botMs: options.botDelayMs ?? 0, settleMs: options.trickPauseMs, turnMs: options.turnMs ?? 0 };
-    this.poseTimer = setInterval(() => this.sendPoses(), 100);
+    this.poseTimer = setInterval(() => {
+      this.sendPoses();
+      this.openPlaces();
+    }, 100);
     this.poseTimer.unref();
   }
 
@@ -295,6 +303,8 @@ export class Rooms {
       gestureTimes: [],
       tossTimes: [],
       hold: null,
+      goneAt: 0,
+      missed: null,
       removals: 0,
       benchedUntil: 0,
       backAt: 0,
@@ -327,6 +337,8 @@ export class Rooms {
     member.room.posesChanged = true;
     this.sendRoom(member.room);
     if (member.table) this.sendTableTo(member.table, member);
+    if (member.missed) this.emit(member.id, "table:left", member.missed);
+    member.missed = null;
   }
 
   /** The member's connection dropped: hold their place for a while, then remove them. */
@@ -334,6 +346,7 @@ export class Rooms {
     const member = this.members.get(memberId);
     if (!member || this.closed) return;
     member.connected = false;
+    member.goneAt = Date.now();
     member.room.posesChanged = true;
     if (member.hold) clearTimeout(member.hold);
     member.hold = setTimeout(() => {
@@ -345,6 +358,28 @@ export class Rooms {
     }, this.holdMs);
     member.hold.unref();
     this.sendRoom(member.room);
+  }
+
+  /**
+   * Opens the places of people gone for LOBBY_HOLD_MS while somebody else is in the room to want them: any place before
+   * a match, and after one the manager's, because nobody else can start a new game. The person stays in the room.
+   */
+  private openPlaces(): void {
+    for (const room of this.rooms.values()) {
+      const members = [...room.members.values()];
+      if (!members.some((member) => member.connected)) continue;
+      for (const member of members) {
+        const { table } = member;
+        if (member.connected || !table || Date.now() - member.goneAt < LOBBY_HOLD_MS) continue;
+        if (table.match && (statusOf(table) !== "results" || managerOf(table) !== member)) continue;
+        try {
+          this.vacate(member, GONE);
+        } catch (error) {
+          console.error("opening a place failed:", error instanceof Error ? error.message : "unknown error");
+        }
+        this.sendRoom(room);
+      }
+    }
   }
 
   leave(memberId: string | undefined): void {
@@ -424,7 +459,9 @@ export class Rooms {
   private vacate(member: Member, reason?: string): void {
     const table = member.table!;
     member.table = null;
-    this.emit(member.id, "table:left", reason === undefined ? { tableId: table.id } : { tableId: table.id, reason });
+    const left = reason === undefined ? { tableId: table.id } : { tableId: table.id, reason };
+    if (member.connected) this.emit(member.id, "table:left", left);
+    else member.missed = left;
     if (table.host === member) {
       table.host = null;
     } else {
