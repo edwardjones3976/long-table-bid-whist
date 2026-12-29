@@ -621,7 +621,8 @@ test("a table of four seated with card backs, from across the room and from a se
   const three = await join(baseURL!, code, [
     { name: "Start 5", look: STARTING_LOOKS[4] },
     { name: "Start 6", look: STARTING_LOOKS[5] },
-    { name: "Start 2", look: STARTING_LOOKS[1] },
+    // The first Start 2 is still at the Tonk table, and nobody can have the same name twice.
+    { name: "Start 2 again", look: STARTING_LOOKS[1] },
   ]);
   await seatAll("tonk-2", three, [1, 2, 3]);
   expect(await page.evaluate(() => (window.__mansion as unknown as Hooks).net.setReady(true))).toMatchObject({ ok: true });

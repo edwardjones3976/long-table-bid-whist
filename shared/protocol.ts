@@ -176,6 +176,8 @@ export type ErrorCode =
   | "rate-limited"
   | "no-such-room"
   | "room-full"
+  /** Somebody in the room has that name already: see `mine` in Again. */
+  | "name-taken"
   | "bad-token"
   | "not-in-room"
   | "no-such-table"
@@ -198,13 +200,24 @@ export type ErrorCode =
 
 export type Reply<T = object> = ({ ok: true } & T) | { ok: false; error: ErrorCode; message: string };
 
-/** `token` is a secret for this browser tab; send it back with "room:resume" after a dropped connection. */
+/**
+ * How somebody who is in the room already says so when they join it again, from another tab or device. They take over
+ * the player they were (seat, cards and all) and the earlier connection is closed, so nobody is in a room twice.
+ */
+export interface Again {
+  /** The last token this browser was given. */
+  token?: string;
+  /** "The player with my name is me", from a browser without the token. Only believed where the server keeps one room. */
+  mine?: boolean;
+}
+
+/** `token` is a secret for this browser tab; send it back with "room:resume" after a dropped connection. Joining again gives a new one and ends the old. */
 export type Joined = { code: string; memberId: string; token: string };
 
 export interface ClientEvents {
   /** `look` is cleaned; without one the server picks a starting look by arrival order. */
-  "room:create": (payload: { name: string; look?: Look }, ack: (reply: Reply<Joined>) => void) => void;
-  "room:join": (payload: { code: string; name: string; look?: Look }, ack: (reply: Reply<Joined>) => void) => void;
+  "room:create": (payload: { name: string; look?: Look } & Again, ack: (reply: Reply<Joined>) => void) => void;
+  "room:join": (payload: { code: string; name: string; look?: Look } & Again, ack: (reply: Reply<Joined>) => void) => void;
   "room:resume": (payload: { token: string }, ack: (reply: Reply<Joined>) => void) => void;
   "room:leave": (payload: object, ack: (reply: Reply) => void) => void;
   /** Not acknowledged. */

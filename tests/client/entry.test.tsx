@@ -67,7 +67,30 @@ describe("entry screen", () => {
     expect(button.className).toBe("primary");
     // Enter in the name field does the same as the button.
     fireEvent.submit(screen.getByLabelText("Your name"));
-    expect(create).toHaveBeenCalledWith("Ann");
+    expect(create).toHaveBeenCalledWith("Ann", false);
+    create.mockRestore();
+    state.mockRestore();
+  });
+
+  it("asks whether the player with my name is me, and carries on as them only when I say so", async () => {
+    const state = vi.spyOn(net, "getState").mockReturnValue({ ...net.getState(), oneRoom: true });
+    const create = vi.spyOn(net, "createRoom").mockResolvedValue({ ok: false, error: "name-taken", message: "Taken" });
+    render(<Entry />);
+    const name = screen.getByLabelText("Your name");
+    fireEvent.change(name, { target: { value: "Ann" } });
+    fireEvent.click(screen.getByRole("button", { name: "Join the table" }));
+    const mine = await screen.findByRole("button", { name: "That's me, carry on here" });
+    expect(screen.getByRole("alert").textContent).toContain("Ann is already in the game");
+    expect(create).toHaveBeenLastCalledWith("Ann", false);
+    // Another name is another person: the question goes.
+    fireEvent.change(name, { target: { value: "Bea" } });
+    expect(screen.queryByTestId("entry-mine")).toBeNull();
+    fireEvent.change(name, { target: { value: "Ann" } });
+    fireEvent.click(screen.getByRole("button", { name: "Join the table" }));
+    fireEvent.click(await screen.findByTestId("entry-mine"));
+    expect(create).toHaveBeenLastCalledWith("Ann", true);
+    expect(mine).toBeTruthy();
+    await screen.findByTestId("entry-mine");
     create.mockRestore();
     state.mockRestore();
   });
@@ -88,7 +111,7 @@ describe("entry screen", () => {
     const create = vi.spyOn(net, "createRoom").mockResolvedValue(undefined as never);
     fireEvent.change(field, { target: { value: "Cy" } });
     fireEvent.click(screen.getByRole("button", { name: "Create a room" }));
-    expect(create).toHaveBeenCalledWith("Cy");
+    expect(create).toHaveBeenCalledWith("Cy", false);
     expect(saved.get("mansion.name")).toBe("Cy");
     create.mockRestore();
     vi.unstubAllGlobals();

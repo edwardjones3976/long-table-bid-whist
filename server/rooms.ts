@@ -49,11 +49,16 @@ export class Refusal extends Error {
   }
 }
 
+/** Again (shared/protocol.ts) as it comes from the network. */
+type Claim = { token?: unknown; mine?: unknown };
+
 export type Emit = <E extends keyof ServerEvents>(memberId: string, event: E, payload: Parameters<ServerEvents[E]>[0]) => void;
 
 interface Member {
   id: string;
   token: string;
+  /** The token before the last take-over, still good for joining: the answer with the new one may have been lost. */
+  previous: string | null;
   name: string;
   room: Room;
   connected: boolean;
@@ -157,6 +162,14 @@ function cleanName(name: unknown): string {
   return clean;
 }
 
+/** Names that read the same are the same: "ed" is "Ed ". */
+const sameName = (a: string, b: string): boolean => {
+  const plain = (name: string) => name.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+  return plain(a) === plain(b);
+};
+
+const newToken = (): string => randomBytes(32).toString("base64url");
+
 function statusOf(table: Table): TableStatus {
   if (table.match) return table.match.state?.phase === "game-over" ? "results" : "playing";
   return table.host || table.seats.some(Boolean) ? "lobby" : "available";
@@ -243,9 +256,9 @@ export class Rooms {
    * `look` is cleaned; anything but an object gets a starting look by arrival order.
    * `oneRoom`: join the room that is already there, if any.
    */
-  create(name: unknown, look?: unknown, oneRoom = false): Joined {
+  create(name: unknown, look?: unknown, oneRoom = false, again: Claim = {}): Joined {
     const [open] = oneRoom ? this.rooms.keys() : [];
-    if (open) return this.join(open, name, look);
+    if (open) return this.join(open, name, look, again, oneRoom);
     const clean = cleanName(name);
     if (this.rooms.size >= MAX_ROOMS) throw new Refusal("room-full", "The server is full; try again later");
     let code: string;
@@ -279,19 +292,47 @@ export class Rooms {
     return this.admit(room, clean, look);
   }
 
-  join(code: unknown, name: unknown, look?: unknown): Joined {
+  /** `trusted`: the room is for people who know each other, so somebody may say that the player with their name is them. */
+  join(code: unknown, name: unknown, look?: unknown, again: Claim = {}, trusted = false): Joined {
     const clean = cleanName(name);
     const room = typeof code === "string" ? this.rooms.get(code.trim().toUpperCase()) : undefined;
     if (!room) throw new Refusal("no-such-room", "No room has that code");
+    const before = this.already(room, clean, again, trusted);
+    if (before) return this.takeOver(before, clean, look);
     if (room.members.size >= MAX_ROOM_MEMBERS) throw new Refusal("room-full", "That room is full");
     return this.admit(room, clean, look);
+  }
+
+  /** The member this person is in the room already, if any: nobody is there twice, and no two people share a name. */
+  private already(room: Room, name: string, { token, mine }: Claim, trusted: boolean): Member | undefined {
+    // shortcut: somebody whose very first answer was lost has no token, so a room with a code refuses their name until the hold ends; let the browser choose its own token if that is ever seen.
+    const known = typeof token === "string" ? (this.tokens.get(token) ?? [...room.members.values()].find((member) => member.previous === token)) : undefined;
+    const namesake = [...room.members.values()].find((member) => sameName(member.name, name));
+    if (known?.room === room && (!namesake || namesake === known)) return known;
+    // Being believed gives the namesake's hand, so a room open to strangers never does it.
+    if (namesake && !(trusted && mine === true)) {
+      throw new Refusal("name-taken", "Somebody in the room has that name already. Choose another name.");
+    }
+    return namesake;
+  }
+
+  /** The same member, now on another connection. The old token ends: a phone waking up later must not take the player back. */
+  private takeOver(member: Member, name: string, look: unknown): Joined {
+    this.tokens.delete(member.token);
+    member.previous = member.token;
+    member.token = newToken();
+    this.tokens.set(member.token, member);
+    member.name = name;
+    if (isRecord(look)) member.look = cleanLook(look);
+    return { code: member.room.code, memberId: member.id, token: member.token };
   }
 
   private admit(room: Room, name: string, look: unknown): Joined {
     const order = room.admitted++;
     const member: Member = {
       id: randomUUID(),
-      token: randomBytes(32).toString("base64url"),
+      token: newToken(),
+      previous: null,
       name,
       room,
       connected: false,

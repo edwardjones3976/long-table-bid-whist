@@ -151,8 +151,8 @@ export function createGameServer(options: GameServerOptions = {}): GameServer {
       if (me() !== undefined) throw new Refusal("bad-request", "Leave your current room first");
     }
 
-    on("room:create", ({ name, look }) => (free(), bind(rooms.create(name, look, options.oneRoom))));
-    on("room:join", ({ code, name, look }) => (free(), bind(rooms.join(code, name, look))));
+    on("room:create", ({ name, look, token, mine }) => (free(), bind(rooms.create(name, look, options.oneRoom, { token, mine }))));
+    on("room:join", ({ code, name, look, token, mine }) => (free(), bind(rooms.join(code, name, look, { token, mine }, options.oneRoom))));
     on("room:resume", ({ token }) => {
       const joined = rooms.resume(token);
       if (me() !== joined.memberId) free();

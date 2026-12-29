@@ -858,6 +858,56 @@ describe("net store", () => {
     }
   });
 
+  it("can take the player back after another tab or device took over, though the member id is the same", async () => {
+    const saved = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => saved.set(key, value) });
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const fake = fakeSocket(() => joined);
+    const net = createNet(() => fake.socket);
+    net.open();
+    fake.connect();
+    await net.createRoom("Ann");
+    fake.serve("room", room(null));
+    fake.serve("disconnect", "io server disconnect");
+    expect(net.getState().room).toBeNull();
+    fake.connect();
+    await net.createRoom("Ann", true);
+    fake.serve("room", room(null));
+    // The browser's last token goes along, so the server knows who this is.
+    expect(fake.sent.at(-1)).toMatchObject({ event: "room:create", payload: { name: "Ann", token: "secret-token", mine: true } });
+    expect(net.getState()).toMatchObject({ me: "me", room: { you: "me" } });
+  });
+
+  it("stays in the room when Join was pressed while a reloaded page was still connecting", async () => {
+    sessionStorage.setItem("mansion.token", "old-token");
+    const fake = fakeSocket((event) => (event === "room:resume" ? { ok: false, error: "bad-token", message: "Ended" } : joined));
+    const net = createNet(() => fake.socket);
+    net.open();
+    // Socket.IO sends what was buffered first, so the server replaces the token before it reads the resume.
+    const joining = net.createRoom("Ann");
+    fake.connect();
+    fake.serve("room", room(null));
+    await joining;
+    await settle();
+    expect(fake.sent.map((entry) => entry.event)).toEqual(["room:create", "room:resume"]);
+    expect(net.getState()).toMatchObject({ me: "me", room: { you: "me" }, lastError: null });
+    expect(sessionStorage.getItem("mansion.token")).toBe("secret-token");
+  });
+
+  it("keeps the word of a lost seat that comes along with the answer to a join", async () => {
+    let answer: (reply: Reply) => void = () => {};
+    const fake = fakeSocket(() => new Promise<Reply>((resolve) => (answer = resolve)) as unknown as Reply);
+    const net = createNet(() => fake.socket);
+    net.open();
+    fake.connect();
+    const joining = net.createRoom("Ann");
+    fake.serve("room", room(null));
+    fake.serve("table:left", { tableId: "spades-1", reason: "You lost connection" });
+    answer(joined);
+    await joining;
+    expect(net.getState().lastError).toBe("You lost connection");
+  });
+
   it("goes back to the entry screen and reconnects when another tab takes the room", async () => {
     sessionStorage.setItem("mansion.token", "old-token");
     const fake = fakeSocket(() => joined);
@@ -867,7 +917,7 @@ describe("net store", () => {
     await settle();
     fake.serve("room", room(null));
     fake.serve("disconnect", "io server disconnect");
-    expect(net.getState()).toMatchObject({ room: null, me: null, lastError: "This room was opened in another tab." });
+    expect(net.getState()).toMatchObject({ room: null, me: null, lastError: "You joined from another tab or device, so the game stopped on this one." });
     expect(sessionStorage.getItem("mansion.token")).toBeNull();
     expect(fake.sent.at(-1)?.event).toBe("(connect)");
     fake.connect();

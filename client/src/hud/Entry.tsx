@@ -40,23 +40,31 @@ export function Entry() {
   const [code, setCode] = useState(linked);
   const [busy, setBusy] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
+  // The name somebody in the room has already, which may well be me on another screen.
+  const [taken, setTaken] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const lookButton = useRef<HTMLButtonElement>(null);
 
-  async function enter(event: { preventDefault(): void }, how: "create" | "join") {
+  async function enter(event: { preventDefault(): void }, how: "create" | "join", mine = false) {
     event.preventDefault();
     const who = name.trim();
     if (!who) return setHint("Type your name first.");
     if (how === "join" && !code) return setHint("Type the room code first.");
     setHint(null);
+    setTaken(null);
     try {
       localStorage.setItem(NAME_KEY, who);
     } catch {
       // Private browsing: the name is simply not remembered.
     }
     setBusy(true);
-    await (how === "create" ? net.createRoom(who) : net.joinRoom(code, who));
+    const reply = await (how === "create" ? net.createRoom(who, mine) : net.joinRoom(code, who));
     setBusy(false);
+    if (oneRoom && reply?.ok === false && reply.error === "name-taken") {
+      setTaken(who);
+      // The question says it better than the server's sentence, which would come up once another name is typed.
+      net.clearError();
+    }
   }
 
   const host = (
@@ -139,7 +147,12 @@ export function Entry() {
               maxLength={MAX_NAME_LENGTH}
               autoComplete="nickname"
               autoFocus
-              onChange={(event) => setName(event.target.value)}
+              // So the question that may come back is about the name in the field.
+              readOnly={busy}
+              onChange={(event) => {
+                setName(event.target.value);
+                setTaken(null);
+              }}
             />
             <div className="look-step">
               {/* Gone while the editor is open, so only one preview draws at a time. */}
@@ -157,10 +170,19 @@ export function Entry() {
             <button type="submit" hidden />
           </form>
 
-          {(hint ?? error) && (
-            <p className="error" role="alert" data-testid="entry-error">
-              {hint ?? error}
-            </p>
+          {taken ? (
+            <div className="error" role="alert" data-testid="entry-taken">
+              <p>{taken} is already in the game. Is that you? Then carry on here with the same seat and cards, and the other screen stops. If not, type another name.</p>
+              <button type="button" className="primary" data-testid="entry-mine" disabled={busy} onClick={(event) => void enter(event, "create", true)}>
+                That's me, carry on here
+              </button>
+            </div>
+          ) : (
+            (hint ?? error) && (
+              <p className="error" role="alert" data-testid="entry-error">
+                {hint ?? error}
+              </p>
+            )
           )}
 
           <footer className="door-foot">
