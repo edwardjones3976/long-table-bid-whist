@@ -23,6 +23,8 @@ interface Frame {
   floating: boolean;
   aiming: boolean;
   aimValid: boolean;
+  /** Seconds the game moved the body by in this frame. */
+  dt: number;
 }
 
 const WALK = 2.2;
@@ -68,9 +70,9 @@ const recorded = (page: Page): Promise<Frame[]> =>
     return trace;
   }) as Promise<Frame[]>;
 
-/** Ground speed between each frame and the one before, m/s. */
+/** Ground speed in each frame, m/s, by the time the game itself moved the body by: the frames' time stamps come from another clock. */
 const speeds = (trace: Frame[]): { at: Frame; v: number }[] =>
-  trace.slice(1).map((at, i) => ({ at, v: Math.hypot(at.x - trace[i].x, at.z - trace[i].z) / ((at.t - trace[i].t) / 1000) }));
+  trace.slice(1).map((at, i) => ({ at, v: Math.hypot(at.x - trace[i].x, at.z - trace[i].z) / at.dt }));
 
 /** A key held for `ms`: a real press lasts several frames. */
 async function tap(page: Page, key: string, ms = 120): Promise<void> {
@@ -128,7 +130,7 @@ test("walking eases in over several frames and Shift runs faster", async ({ brow
   expect(start).toBeGreaterThan(0);
   // The first frame that moves is well short of walking speed: it eases in, not all at once.
   expect(walking[start].v).toBeLessThan(0.75 * WALK);
-  // The steady speeds; a median, because a frame's time stamp and the time the rig was given can differ by a few ms.
+  // The steady speeds.
   const median = (vs: number[]): number => [...vs].sort((a, b) => a - b)[Math.floor(vs.length / 2)];
   const walk = median(walking.slice(start + 2).filter(({ v }) => v > 0.01).map(({ v }) => v));
   expect(walk).toBeGreaterThan(0.93 * WALK);

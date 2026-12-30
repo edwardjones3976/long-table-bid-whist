@@ -8,6 +8,7 @@ import { cleanLook, gestureNow, HAND_HEIGHT, HAND_REACH, HEAD_TURN, isGesture, s
 import type { Card } from "../shared/cards";
 import {
   BENCH_MS,
+  LOBBY_HOLD_MS,
   MAX_NAME_LENGTH,
   MAX_ROOM_MEMBERS,
   MAX_STRIKES,
@@ -48,11 +49,16 @@ export class Refusal extends Error {
   }
 }
 
+/** Again (shared/protocol.ts) as it comes from the network. */
+type Claim = { token?: unknown; mine?: unknown };
+
 export type Emit = <E extends keyof ServerEvents>(memberId: string, event: E, payload: Parameters<ServerEvents[E]>[0]) => void;
 
 interface Member {
   id: string;
   token: string;
+  /** The token before the last take-over, still good for joining: the answer with the new one may have been lost. */
+  previous: string | null;
   name: string;
   room: Room;
   connected: boolean;
@@ -64,6 +70,9 @@ interface Member {
   gestureTimes: number[];
   tossTimes: number[];
   hold: NodeJS.Timeout | null;
+  /** When the connection dropped (Date.now() time), and the word of a lost place that found nobody there, for when they are back. */
+  goneAt: number;
+  missed: Parameters<ServerEvents["table:left"]>[0] | null;
   /** Times this member was taken off a table for running out of time, and when their bench ends (Date.now() time). */
   // shortcut: kept on the member, so leaving and rejoining the room starts both afresh; key them by a stable identity if that is abused.
   removals: number;
@@ -102,6 +111,7 @@ const SEATS: readonly Seat[] = [0, 1, 2, 3];
 const POSE_LIMIT = 200;
 /** Someone back from a dropped connection for less than this at their deadline counts as away. */
 const RETURN_GRACE_MS = 10_000;
+const GONE = "You lost connection, so your place at the table was opened up. You can take a seat again before the next game.";
 // shortcut: a global cap, so about 500 held-open sockets can block new rooms; upgrade to a per-IP room limit if that is abused.
 export const MAX_ROOMS = 500;
 const LOOK_RATE = { max: 5, ms: 10_000 };
@@ -151,6 +161,14 @@ function cleanName(name: unknown): string {
   }
   return clean;
 }
+
+/** Names that read the same are the same: "ed" is "Ed ". */
+const sameName = (a: string, b: string): boolean => {
+  const plain = (name: string) => name.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+  return plain(a) === plain(b);
+};
+
+const newToken = (): string => randomBytes(32).toString("base64url");
 
 function statusOf(table: Table): TableStatus {
   if (table.match) return table.match.state?.phase === "game-over" ? "results" : "playing";
@@ -217,7 +235,10 @@ export class Rooms {
     this.benchMs = options.benchMs ?? BENCH_MS;
     this.walkers = Math.min(options.walkers ?? WALKERS, WALKERS);
     this.pace = { botMs: options.botDelayMs ?? 0, settleMs: options.trickPauseMs, turnMs: options.turnMs ?? 0 };
-    this.poseTimer = setInterval(() => this.sendPoses(), 100);
+    this.poseTimer = setInterval(() => {
+      this.sendPoses();
+      this.openPlaces();
+    }, 100);
     this.poseTimer.unref();
   }
 
@@ -231,8 +252,13 @@ export class Rooms {
 
   // ---- membership ----
 
-  /** `look` is cleaned; anything but an object gets a starting look by arrival order. */
-  create(name: unknown, look?: unknown): Joined {
+  /**
+   * `look` is cleaned; anything but an object gets a starting look by arrival order.
+   * `oneRoom`: join the room that is already there, if any.
+   */
+  create(name: unknown, look?: unknown, oneRoom = false, again: Claim = {}): Joined {
+    const [open] = oneRoom ? this.rooms.keys() : [];
+    if (open) return this.join(open, name, look, again, oneRoom);
     const clean = cleanName(name);
     if (this.rooms.size >= MAX_ROOMS) throw new Refusal("room-full", "The server is full; try again later");
     let code: string;
@@ -266,19 +292,47 @@ export class Rooms {
     return this.admit(room, clean, look);
   }
 
-  join(code: unknown, name: unknown, look?: unknown): Joined {
+  /** `trusted`: the room is for people who know each other, so somebody may say that the player with their name is them. */
+  join(code: unknown, name: unknown, look?: unknown, again: Claim = {}, trusted = false): Joined {
     const clean = cleanName(name);
     const room = typeof code === "string" ? this.rooms.get(code.trim().toUpperCase()) : undefined;
     if (!room) throw new Refusal("no-such-room", "No room has that code");
+    const before = this.already(room, clean, again, trusted);
+    if (before) return this.takeOver(before, clean, look);
     if (room.members.size >= MAX_ROOM_MEMBERS) throw new Refusal("room-full", "That room is full");
     return this.admit(room, clean, look);
+  }
+
+  /** The member this person is in the room already, if any: nobody is there twice, and no two people share a name. */
+  private already(room: Room, name: string, { token, mine }: Claim, trusted: boolean): Member | undefined {
+    // shortcut: somebody whose very first answer was lost has no token, so a room with a code refuses their name until the hold ends; let the browser choose its own token if that is ever seen.
+    const known = typeof token === "string" ? (this.tokens.get(token) ?? [...room.members.values()].find((member) => member.previous === token)) : undefined;
+    const namesake = [...room.members.values()].find((member) => sameName(member.name, name));
+    if (known?.room === room && (!namesake || namesake === known)) return known;
+    // Being believed gives the namesake's hand, so a room open to strangers never does it.
+    if (namesake && !(trusted && mine === true)) {
+      throw new Refusal("name-taken", "Somebody in the room has that name already. Choose another name.");
+    }
+    return namesake;
+  }
+
+  /** The same member, now on another connection. The old token ends: a phone waking up later must not take the player back. */
+  private takeOver(member: Member, name: string, look: unknown): Joined {
+    this.tokens.delete(member.token);
+    member.previous = member.token;
+    member.token = newToken();
+    this.tokens.set(member.token, member);
+    member.name = name;
+    if (isRecord(look)) member.look = cleanLook(look);
+    return { code: member.room.code, memberId: member.id, token: member.token };
   }
 
   private admit(room: Room, name: string, look: unknown): Joined {
     const order = room.admitted++;
     const member: Member = {
       id: randomUUID(),
-      token: randomBytes(32).toString("base64url"),
+      token: newToken(),
+      previous: null,
       name,
       room,
       connected: false,
@@ -290,6 +344,8 @@ export class Rooms {
       gestureTimes: [],
       tossTimes: [],
       hold: null,
+      goneAt: 0,
+      missed: null,
       removals: 0,
       benchedUntil: 0,
       backAt: 0,
@@ -322,6 +378,8 @@ export class Rooms {
     member.room.posesChanged = true;
     this.sendRoom(member.room);
     if (member.table) this.sendTableTo(member.table, member);
+    if (member.missed) this.emit(member.id, "table:left", member.missed);
+    member.missed = null;
   }
 
   /** The member's connection dropped: hold their place for a while, then remove them. */
@@ -329,6 +387,7 @@ export class Rooms {
     const member = this.members.get(memberId);
     if (!member || this.closed) return;
     member.connected = false;
+    member.goneAt = Date.now();
     member.room.posesChanged = true;
     if (member.hold) clearTimeout(member.hold);
     member.hold = setTimeout(() => {
@@ -340,6 +399,28 @@ export class Rooms {
     }, this.holdMs);
     member.hold.unref();
     this.sendRoom(member.room);
+  }
+
+  /**
+   * Opens the places of people gone for LOBBY_HOLD_MS while somebody else is in the room to want them: any place before
+   * a match, and after one the manager's, because nobody else can start a new game. The person stays in the room.
+   */
+  private openPlaces(): void {
+    for (const room of this.rooms.values()) {
+      const members = [...room.members.values()];
+      if (!members.some((member) => member.connected)) continue;
+      for (const member of members) {
+        const { table } = member;
+        if (member.connected || !table || Date.now() - member.goneAt < LOBBY_HOLD_MS) continue;
+        if (table.match && (statusOf(table) !== "results" || managerOf(table) !== member)) continue;
+        try {
+          this.vacate(member, GONE);
+        } catch (error) {
+          console.error("opening a place failed:", error instanceof Error ? error.message : "unknown error");
+        }
+        this.sendRoom(room);
+      }
+    }
   }
 
   leave(memberId: string | undefined): void {
@@ -419,7 +500,9 @@ export class Rooms {
   private vacate(member: Member, reason?: string): void {
     const table = member.table!;
     member.table = null;
-    this.emit(member.id, "table:left", reason === undefined ? { tableId: table.id } : { tableId: table.id, reason });
+    const left = reason === undefined ? { tableId: table.id } : { tableId: table.id, reason };
+    if (member.connected) this.emit(member.id, "table:left", left);
+    else member.missed = left;
     if (table.host === member) {
       table.host = null;
     } else {

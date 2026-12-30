@@ -1,9 +1,10 @@
 /**
  * The connection to the room server and everything it has told us.
  *
- *   net.getState()                 { connection, room, table, poses, gestures, tosses, lastError, me, roomAt, tableAt }
+ *   net.getState()                 { connection, oneRoom, room, table, poses, gestures, tosses, lastError, me, roomAt, tableAt }
  *   useStore((s) => s.room)        React hook; re-renders only when the selected value changes
- *   net.createRoom(name) ...       every action resolves to the server's Reply and never rejects;
+ *   net.createRoom(name, mine) ... `mine`: the player there with my name is me, let me go on as them
+ *                                  every action resolves to the server's Reply and never rejects;
  *                                  a refusal also lands in state.lastError as a sentence for the person
  *   myTable() / myPlace() / mySeat() / amManager()   derived from a state (default: the current one)
  *   net.setLook(look)              saves my look in this browser (state/look.ts) and shows it to the room
@@ -22,6 +23,7 @@ import { io, type Socket } from "socket.io-client";
 import type { GestureId, Look } from "../../../shared/avatar";
 import {
   MAX_STRIKES,
+  ONE_ROOM_META,
   type ClientEvents,
   type Joined,
   type Pose,
@@ -55,6 +57,8 @@ export interface Tossed extends Toss {
 
 export interface NetState {
   connection: Connection;
+  /** The server keeps one room for everybody, so nobody needs a room code. */
+  oneRoom: boolean;
   room: RoomSnapshot | null;
   /** My table as only I may see it (my hand); null when I am not at a table. */
   table: TableSnapshot | null;
@@ -80,6 +84,8 @@ type PayloadOf<K extends Acked> = Parameters<ClientEvents[K]>[0];
 type ReplyOf<K extends Acked> = Parameters<Parameters<ClientEvents[K]>[1]>[0];
 
 const TOKEN_KEY = "mansion.token";
+/** The last token any tab of this browser was given: joining from a new tab goes on as the same player. */
+const LAST_TOKEN_KEY = "mansion.lastToken";
 const ANSWER_TIMEOUT_MS = 8000;
 // A little under the 100 ms the app ticks at: a tick that comes a few milliseconds early must not be dropped, or every other pose is lost.
 const POSE_INTERVAL_MS = 80;
@@ -102,6 +108,20 @@ const token = {
       else sessionStorage.setItem(TOKEN_KEY, value);
     } catch {
       // Without storage a reload simply cannot resume.
+    }
+  },
+  last(): string | undefined {
+    try {
+      return localStorage.getItem(LAST_TOKEN_KEY) ?? undefined;
+    } catch {
+      return undefined;
+    }
+  },
+  keep(value: string): void {
+    try {
+      localStorage.setItem(LAST_TOKEN_KEY, value);
+    } catch {
+      // Without storage a new tab is told the name is taken.
     }
   },
 };
@@ -164,6 +184,7 @@ export function amManager(state: NetState = net.getState()): boolean {
 export function createNet(connect: () => ClientSocket = () => io({ transports: ["websocket", "polling"] })) {
   let state: NetState = {
     connection: "connecting",
+    oneRoom: document.querySelector(`meta[name="${ONE_ROOM_META}"]`) !== null,
     room: null,
     table: null,
     poses: {},
@@ -187,6 +208,8 @@ export function createNet(connect: () => ClientSocket = () => io({ transports: [
   // arrive after the local leave; they are stale and are dropped so they cannot bring the room back on screen. A room
   // joined afterwards comes with a fresh member id, so its snapshots are followed whatever order the packets arrive in.
   let leftAs: string | null = null;
+  // The latest create or join, settled once its answer has been dealt with.
+  let joining: Promise<unknown> = Promise.resolve();
   // The table this tab is standing up from, until the server confirms it (its table:left, a room snapshot that no
   // longer seats me there, the answer to the stand, or a seat taken since). Snapshots of that table queued before the
   // server heard the stand are stale: a table snapshot is kept aside, and a room snapshot is shown with me already gone
@@ -245,6 +268,8 @@ export function createNet(connect: () => ClientSocket = () => io({ transports: [
     const opened = (socket = connect());
     opened.on("connect", () => {
       everOnline = true;
+      // Nothing queued on the old connection can still arrive, and joining again may give me back the same member id.
+      leftAs = null;
       set({ connection: "online" });
       const saved = held ?? token.read();
       if (saved) void resume(saved);
@@ -255,11 +280,12 @@ export function createNet(connect: () => ClientSocket = () => io({ transports: [
     opened.on("disconnect", (reason) => {
       if (reason === "io server disconnect") {
         // Leaving first drops the token, so the new connection does not resume and kick the other tab back.
-        leaveLocally("This room was opened in another tab.");
+        leaveLocally("You joined from another tab or device, so the game stopped on this one.");
         opened.connect();
       } else set({ connection: "reconnecting" });
     });
     opened.on("connect_error", () => set({ connection: everOnline ? "reconnecting" : "offline" }));
+    opened.on("mode", ({ oneRoom }) => set({ oneRoom }));
     opened.on("room", (incoming) => {
       if (leftAs !== null && incoming.you === leftAs) return;
       let room = incoming;
@@ -324,15 +350,20 @@ export function createNet(connect: () => ClientSocket = () => io({ transports: [
     }
   }
 
-  /** As `ask`, and records a refusal as the message shown to the person. */
+  /** As `ask`, and records a refusal as the message shown to the person. A notice the server sent meanwhile stays. */
   async function request<K extends Acked>(event: K, payload: PayloadOf<K>): Promise<ReplyOf<K>> {
+    const before = state.lastError;
     const reply = await ask(event, payload);
-    set({ lastError: reply.ok ? null : reply.message });
+    if (!reply.ok) set({ lastError: reply.message });
+    else if (state.lastError === before) set({ lastError: null });
     return reply;
   }
 
   async function resume(saved: string): Promise<void> {
     const reply = await ask("room:resume", { token: saved });
+    // Join pressed while connecting goes first and replaces the token, so this answer may be about one that is history.
+    await joining;
+    if ((held ?? token.read()) !== saved) return;
     if (reply.ok) {
       set({ me: reply.memberId });
       resendLook();
@@ -348,6 +379,12 @@ export function createNet(connect: () => ClientSocket = () => io({ transports: [
     void ask("look", { look: myLook.get() });
   }
 
+  function enter(asked: Promise<Reply<Joined>>): Promise<Reply<Joined>> {
+    const done = asked.then(entered);
+    joining = done;
+    return done;
+  }
+
   function entered(reply: Reply<Joined>): Reply<Joined> {
     // The server sends the room's first snapshot before it acknowledges the create or join, so Leave can be pressed
     // while that answer is still on its way. A late answer for a membership this tab has already left must not bring
@@ -359,6 +396,7 @@ export function createNet(connect: () => ClientSocket = () => io({ transports: [
       lookUnsent = false;
       held = reply.token;
       token.write(reply.token);
+      token.keep(reply.token);
       set({ me: reply.memberId });
     }
     return reply;
@@ -373,8 +411,8 @@ export function createNet(connect: () => ClientSocket = () => io({ transports: [
     open,
     clearError: (): void => set({ lastError: null }),
 
-    createRoom: async (name: string) => entered(await request("room:create", { name, look: myLook.get() })),
-    joinRoom: async (code: string, name: string) => entered(await request("room:join", { code, name, look: myLook.get() })),
+    createRoom: (name: string, mine?: boolean) => enter(request("room:create", { name, look: myLook.get(), token: token.last(), mine })),
+    joinRoom: (code: string, name: string) => enter(request("room:join", { code, name, look: myLook.get(), token: token.last() })),
     async leaveRoom(): Promise<Reply> {
       // Gone from this tab at once: the entry page (and the end of a VR session) must not wait for the server, which
       // can take seconds to answer or be reconnecting. Forgetting the token first also means a reconnect while the

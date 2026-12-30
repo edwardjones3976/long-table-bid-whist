@@ -3,7 +3,7 @@
  * way as the Controls list in the menu. Pure, so the wording can be tested.
  */
 export interface HintInput {
-  /** A controller is in the left hand; false means tracked hands, which have no sticks or buttons. */
+  /** A controller is in the left hand; false means tracked hands, which steer with a closed fist (controls/fist.ts). */
   controller: boolean;
   /** Seated at a card table: no walking, running, jumping or teleporting. */
   seated: boolean;
@@ -18,15 +18,23 @@ export interface HintInput {
 }
 
 export function hintLines({ controller, seated, chair, dominant, locomotion, jump }: HintInput): string[] {
+  const move = dominant === "right" ? "Left" : "Right";
+  const turn = dominant === "right" ? "Right" : "Left";
   if (!controller) {
-    if (chair) return ["Pinch at the Stand up sign: stand up", "Point and pinch: press what the ray points at", "Pinch at a thing you touch: take it", "Menu button beside you: settings, leave"];
+    if (chair) return [`Push your ${move.toLowerCase()} fist${locomotion === "teleport" ? " forward" : ""}, or pinch at the sign: stand up`, "Point and pinch: press what the ray points at", "Pinch at a thing you touch: take it", "Menu button beside you: settings, leave"];
     // A pinch is a tracked hand's grip and trigger at once.
     return seated
       ? ["Pinch at a card, pile or token: take it", "Open your fingers over a drop zone: place it", "Point and pinch: press what the ray points at", "Menu button beside you: settings, leave"]
-      : ["Point and pinch: press buttons and chairs", "Pinch at a thing you touch: take it", "Menu button beside you: settings, leave", "Pick up a controller to walk, jump or turn"];
+      : [
+          "Point and pinch: press buttons and chairs",
+          "Pinch at a thing you touch: take it",
+          locomotion === "smooth" ? `${move} fist: push it to walk, far to run` : `${move} fist forward, then open it: teleport`,
+          `${turn} fist: push it sideways to turn`,
+          `${turn} fist forward, then open it: teleport`,
+          ...(jump ? [`${turn} fist, lifted quickly: jump`] : []),
+          "Menu button beside you: settings, leave",
+        ];
   }
-  const move = dominant === "right" ? "Left" : "Right";
-  const turn = dominant === "right" ? "Right" : "Left";
   // Jump is the main hand's lower face button (controls/Player.tsx).
   const jumpKey = dominant === "right" ? "A" : "X";
   if (chair) {

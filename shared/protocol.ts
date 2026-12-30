@@ -34,6 +34,10 @@ export const ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 export const MAX_NAME_LENGTH = 20;
 /** How long a disconnected member keeps their place before a bot takes their seat and they leave the room. */
 export const SEAT_HOLD_MS = 60_000;
+/** How long they keep a place before a match, or the manager's after one, while somebody else is in the room: nobody should wait longer to play. */
+export const LOBBY_HOLD_MS = 20_000;
+/** The name of the <meta> tag a server with one room puts in the page, so the first screen is right before the "mode" event comes. */
+export const ONE_ROOM_META = "one-room";
 /** Turns a person may run out of time on in one match; the last one passes their seat to a bot. */
 export const MAX_STRIKES = 3;
 /** How long a person removed for time twice in one room may not sit or host at any table. */
@@ -172,6 +176,8 @@ export type ErrorCode =
   | "rate-limited"
   | "no-such-room"
   | "room-full"
+  /** Somebody in the room has that name already: see `mine` in Again. */
+  | "name-taken"
   | "bad-token"
   | "not-in-room"
   | "no-such-table"
@@ -194,13 +200,24 @@ export type ErrorCode =
 
 export type Reply<T = object> = ({ ok: true } & T) | { ok: false; error: ErrorCode; message: string };
 
-/** `token` is a secret for this browser tab; send it back with "room:resume" after a dropped connection. */
+/**
+ * How somebody who is in the room already says so when they join it again, from another tab or device. They take over
+ * the player they were (seat, cards and all) and the earlier connection is closed, so nobody is in a room twice.
+ */
+export interface Again {
+  /** The last token this browser was given. */
+  token?: string;
+  /** "The player with my name is me", from a browser without the token. Only believed where the server keeps one room. */
+  mine?: boolean;
+}
+
+/** `token` is a secret for this browser tab; send it back with "room:resume" after a dropped connection. Joining again gives a new one and ends the old. */
 export type Joined = { code: string; memberId: string; token: string };
 
 export interface ClientEvents {
   /** `look` is cleaned; without one the server picks a starting look by arrival order. */
-  "room:create": (payload: { name: string; look?: Look }, ack: (reply: Reply<Joined>) => void) => void;
-  "room:join": (payload: { code: string; name: string; look?: Look }, ack: (reply: Reply<Joined>) => void) => void;
+  "room:create": (payload: { name: string; look?: Look } & Again, ack: (reply: Reply<Joined>) => void) => void;
+  "room:join": (payload: { code: string; name: string; look?: Look } & Again, ack: (reply: Reply<Joined>) => void) => void;
   "room:resume": (payload: { token: string }, ack: (reply: Reply<Joined>) => void) => void;
   "room:leave": (payload: object, ack: (reply: Reply) => void) => void;
   /** Not acknowledged. */
@@ -236,6 +253,8 @@ export interface ClientEvents {
 }
 
 export interface ServerEvents {
+  /** Sent on every connection. `oneRoom`: "room:create" joins the room that is already there, so the page asks for no code. */
+  mode: (payload: { oneRoom: boolean }) => void;
   room: (snapshot: RoomSnapshot) => void;
   table: (snapshot: TableSnapshot) => void;
   /**

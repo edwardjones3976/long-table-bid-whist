@@ -107,7 +107,8 @@ npm run test:e2e           # builds first, then runs Playwright</code></pre>
 <ul>
 <li><strong>Per-recipient views.</strong> After any change the server sends each person a snapshot built for them alone. A player gets their own hand and their own legal moves (only when it is their turn). Other hands, the stock order and the Bid Whist kitty and discards never leave the server. The optional host gets the public state only, with no hand.</li>
 <li><strong>Revision and action ids.</strong> Every change raises the match <code>revision</code>. An action names the revision it was based on and carries an <code>actionId</code> (1 to 64 characters). A stale revision is refused. The same id with the same action is answered as a duplicate and not applied twice; the same id with a different action is refused as reused. Actions over 2048 bytes are refused.</li>
-<li><strong>Reconnect.</strong> Joining returns a secret token, kept in the browser tab's <code>sessionStorage</code>. After a dropped connection the client sends it with <code>room:resume</code> and gets the same seat and fresh snapshots. A second connection with the same token takes over from the first. A dropped member's place is held for 60 seconds; after that they are removed and, in a running match, a bot takes the seat. If a room empties it is deleted.</li>
+<li><strong>Reconnect.</strong> Joining returns a secret token, kept in the browser tab's <code>sessionStorage</code>. After a dropped connection the client sends it with <code>room:resume</code> and gets the same seat and fresh snapshots. A second connection with the same token takes over from the first. A dropped member's place is held for 60 seconds; after that they are removed and, in a running match, a bot takes the seat. Between matches nobody should wait that long: while somebody else is in the room, a dropped member's place at a table opens after 20 seconds (once a match is over, only the manager's, because nobody else can start a new game). They stay in the room and are told why when they are back. If a room empties it is deleted.</li>
+<li><strong>One person, one player.</strong> Nobody is in a room twice, and no two people in a room share a name. The last token is also kept in the browser's <code>localStorage</code> and sent along when joining, so a new tab goes on as the same player with the same seat and cards. Another device has no token: with <code>ONE_ROOM=1</code> it asks "Is that you?" when the name is taken, and yes moves the player there; in a room with a code the name is refused. The earlier screen goes back to the entry page, and its old token ends.</li>
 <li><strong>Bots.</strong> A bot takes each empty seat when the match starts and any seat a player later leaves. It sees only what that player could see. In Bid Whist, bots rank cards by the contract. They bury weak cards from short suits. When leading, they play a side ace first, then their best trump if they hold four or more, then their highest card. When following, they play the weakest card that can beat an opponent, or their weakest legal card if their partner is ahead or they cannot win. They do not count cards.</li>
 <li><strong>Automated dealer, optional human host.</strong> By default the server deals. A person may instead sit as an optional fifth, non-playing host. The host does not ready up or play, and sets house rules, starts the match, deals the next hand when a hand is over (any seated player can also do this) and resets the table. With no host, that power goes to the longest-seated player. A match starts when every seated player is ready; at least one person must be seated.</li>
 <li><strong>Rate limit.</strong> Each socket may send a burst of 60 acknowledged events, refilled at 20 per second. Over that gets a "rate-limited" reply. Messages are capped at 16 KB.</li>
@@ -118,7 +119,7 @@ npm run test:e2e           # builds first, then runs Playwright</code></pre>
 <p>Every client event except <code>pose</code> is answered by an acknowledgement: either <code>{ok:true,...}</code> or <code>{ok:false, error, message}</code>.</p>
 <div class="wrap"><table>
 <tr><th>Direction</th><th>Event</th><th>Meaning</th></tr>
-<tr><td>client to server</td><td><code>room:create</code> / <code>room:join</code></td><td>Make a room, or join by code, with an optional look. Returns code, member id and token.</td></tr>
+<tr><td>client to server</td><td><code>room:create</code> / <code>room:join</code></td><td>Make a room, or join by code, with an optional look, the browser's last token and <code>mine</code> (the player with my name is me). Returns code, member id and token.</td></tr>
 <tr><td>client to server</td><td><code>room:resume</code> / <code>room:leave</code></td><td>Come back with the token; leave the room.</td></tr>
 <tr><td>client to server</td><td><code>pose</code></td><td>My position and facing, and in VR my head and hands (not acknowledged).</td></tr>
 <tr><td>client to server</td><td><code>look</code></td><td>Change my look (section 7).</td></tr>
@@ -130,12 +131,12 @@ npm run test:e2e           # builds first, then runs Playwright</code></pre>
 <tr><td>client to server</td><td><code>table:action</code></td><td>A game action, or <code>next-hand</code>, with action id and expected revision.</td></tr>
 <tr><td>server to client</td><td><code>room</code></td><td>Public room snapshot: members (each with their look) and the six tables with seats, status, house rules and, while a match exists, its running time (<code>matchTime</code>).</td></tr>
 <tr><td>server to client</td><td><code>table</code></td><td>Your private table snapshot: revision, your seat, your view, and during a match the turn clock (<code>clock</code>: seat, time left, time per decision) and each seat's <code>strikes</code>.</td></tr>
-<tr><td>server to client</td><td><code>table:left</code></td><td>You are no longer at that table; <code>reason</code> says why when the server took you off (time ran out on 3 turns).</td></tr>
+<tr><td>server to client</td><td><code>table:left</code></td><td>You are no longer at that table; <code>reason</code> says why when the server took you off (time ran out on 3 turns, or you lost connection and your place was opened; that one comes when you are back).</td></tr>
 <tr><td>server to client</td><td><code>poses</code></td><td>Where the other members' avatars are.</td></tr>
 <tr><td>server to client</td><td><code>gesture</code></td><td>Another member played a gesture: member id and kind.</td></tr>
 <tr><td>server to client</td><td><code>look</code></td><td>A member changed their look: member id and the cleaned look, to everyone in the room (the one who changed it too). Only that one look is sent, not a room snapshot.</td></tr>
 </table></div>
-<p>Table status is one of <code>available</code>, <code>lobby</code>, <code>playing</code>, <code>results</code>. Error codes include <code>stale-revision</code>, <code>action-id-reused</code>, <code>illegal</code>, <code>not-manager</code>, <code>room-full</code>, <code>bad-token</code>, <code>rate-limited</code> and <code>benched</code> (full list in <code>shared/protocol.ts</code>).</p>
+<p>Table status is one of <code>available</code>, <code>lobby</code>, <code>playing</code>, <code>results</code>. Error codes include <code>stale-revision</code>, <code>action-id-reused</code>, <code>illegal</code>, <code>not-manager</code>, <code>room-full</code>, <code>name-taken</code>, <code>bad-token</code>, <code>rate-limited</code> and <code>benched</code> (full list in <code>shared/protocol.ts</code>).</p>
 
 <h2 id="rules">4. Default rules and configurable house rules</h2>
 <div class="note"><strong>These are documented defaults, not universal rules.</strong> Card games like these are played many ways in different families and regions. The table below is what this app does, chosen so a table can change the common switches. The manager sets them before the match; they are shown to everyone and fixed once play starts. Seats run clockwise and partners sit opposite (seats 1 and 3, 2 and 4) in Spades and Bid Whist; Tonk is every player for themselves.</div>
@@ -187,7 +188,7 @@ npm run test:e2e           # builds first, then runs Playwright</code></pre>
 <p><strong>Text panel.</strong> The seat on the clock has its seconds left in its line, each seat its strikes, my own seconds show under the status (● and, in the last 10 seconds, ▲ on a red bar), the match time shows as text, and a screen reader hears "10 seconds left" once, not every second.</p>
 
 <h2 id="controls">5. Controls and comfort</h2>
-<p>The full list is in the app under Menu, Controls (<code>CONTROLS_HELP</code>). In VR the move stick is the off hand (the left one while the main hand is right) and the turn stick is the main hand.</p>
+<p>The full list is in the app under Menu, Controls (<code>CONTROLS_HELP</code>). In VR the move stick is the off hand (the left one while the main hand is right) and the turn stick is the main hand. With no controllers, a closed fist is the stick: the off hand's fist walks, the main hand's turns, aims and jumps (<code>client/src/controls/fist.ts</code>).</p>
 <div class="wrap"><table>
 <tr><th>To</th><th>Keyboard and mouse</th><th>Gamepad</th><th>VR controllers</th></tr>
 <tr><td>Walk</td><td>W A S D or the arrow keys</td><td>Left stick</td><td>Move stick (movement mode "Walk and teleport", the default)</td></tr>
@@ -203,6 +204,17 @@ npm run test:e2e           # builds first, then runs Playwright</code></pre>
 <tr><td>Bag toss</td><td>Click the bags, hold the button for power, let go; a short click throws just far enough</td><td>A takes a bag, A throws it</td><td>Grip or trigger on the bags, swing, let go</td></tr>
 <tr><td>Swim</td><td>Walk keys; hold Shift for a crawl</td><td>Left stick</td><td>Pull your hands back through the water, or the walking stick</td></tr>
 <tr><td>Seated at a table</td><td colspan="3">No walking, running, jumping or teleporting; turning works. R, or a stick click in VR, lines the view up with the seat again</td></tr>
+</table></div>
+<h3>Bare hands in VR</h3>
+<div class="wrap"><table>
+<tr><th>To</th><th>Do this</th></tr>
+<tr><td>Walk</td><td>Close the off hand (the left one while the main hand is right) and push the fist the way you want to go. Where the hand closed is the middle, marked by a ring. Open it to stop</td></tr>
+<tr><td>Run</td><td>Push that fist right out, past its ring</td></tr>
+<tr><td>Turn</td><td>Close the main hand and push the fist left or right</td></tr>
+<tr><td>Teleport</td><td>Push the main fist forward to aim, open it to go. In "Teleport only" either fist does it</td></tr>
+<tr><td>Jump</td><td>Close the main hand and lift the fist quickly</td></tr>
+<tr><td>Press, take, sit</td><td>Point and pinch; a fist never presses anything</td></tr>
+<tr><td>Thumb swipes, on headsets that report them</td><td>Slide the main thumb along the index finger: left or right turns, forward aims a teleport and a tap goes, back cancels</td></tr>
 </table></div>
 
 <h3>How your body moves</h3>
@@ -236,8 +248,10 @@ npm run test:e2e           # builds first, then runs Playwright</code></pre>
 <ul>
 <li><strong>Seated.</strong> There is no seated-mode switch. You are seated whenever you sit at a table: walking is locked, turning still works, and in VR your eyes go to seated height.</li>
 <li><strong>Not colour only.</strong> The connection badge uses a different shape and words for each state. Each table's status board uses a different outline shape per status (available, lobby, playing, results) as well as colour. The HTML table panel (off by default; it shows when a game ends, with Menu, Settings, Text table panel, after picking a table from the Menu's list, with <code>?panel=1</code>, while a gamepad is connected, or when the 3D view fails; hidden in VR) names every card in words, marks picked cards with a check mark, marks whose turn it is with an arrow, and explains why a disabled button is disabled.</li>
-<li><strong>Leaving.</strong> At a table, press <strong>Leave table</strong> (in a running match it reads "Leave table (a bot takes your seat)"). To leave the room, press <strong>Leave room</strong> in the Menu. Closing the tab holds your seat for 60 seconds.</li>
+<li><strong>Leaving.</strong> At a table, press <strong>Leave table</strong> (in a running match it reads "Leave table (a bot takes your seat)"). To leave the room, press <strong>Leave room</strong> in the Menu. Closing the tab holds your seat for 60 seconds during a match, and for 20 seconds before one (or after one, if you manage the table) while somebody else is in the room.</li>
 <li><strong>Invite.</strong> "Copy invite link" copies a link with <code>?room=CODE</code>; if the browser blocks the clipboard the link is shown to copy by hand.</li>
+<li><strong>Name in the link.</strong> Add <code>?name=Ann</code> (or <code>&amp;name=Ann</code> after a room code) and the name box is already filled in, so a headset needs no typing. Give each player their own link. The copied invite link never carries a name.</li>
+<li><strong>Screen stays on.</strong> While you are in a room the page asks the phone to keep its screen on. The phone may refuse, for example when its battery is low.</li>
 </ul>
 
 <h2 id="world">6. The world</h2>
@@ -299,7 +313,7 @@ npm run test:e2e           # builds first, then runs Playwright</code></pre>
 <li><strong>Moving.</strong> People walk, run, tuck their knees in a jump, and swim in the deep end. A VR player's head turns and their hands follow their controllers or tracked hands.</li>
 <li><strong>At a table.</strong> People sit in their seat, holding a fan of card backs (as many cards as their public hand count at your table, five at other tables). At your table they glance at whoever has the turn and lean in when they play. Cards in hand are only ever backs.</li>
 <li><strong>My score and the end of a game.</strong> My side's score is on a gold plate on the felt to my right, larger than the words on the other plates. When a game ends everyone at the table hears a fanfare, sees who won in large words over the table and confetti over the winners' places (none with Reduce motion), and the bots celebrate.</li>
-<li><strong>My hands in VR.</strong> Each controller is drawn as a hand in my own skin tone: open when free, a fist when holding.</li>
+<li><strong>My hands in VR.</strong> Each controller is drawn as a hand in my own skin tone: open when free, a fist when holding. A tracked hand is the same skin bent by the 25 joints the headset sees, so it does what my fingers do. The shape is made in code (<code>client/src/controls/handShape.ts</code>).</li>
 <li><strong>Not solid.</strong> Avatars never block walking and are ignored by clicks and pointer rays.</li>
 </ul>
 
@@ -350,19 +364,22 @@ npm run test:e2e           # builds first, then runs Playwright</code></pre>
 
 <h3>Known limits and not verified</h3>
 <ul>
-<li>Never run on a physical headset. The VR path was checked only by the emulated-headset browser tests and by reading the code; section 11 lists what still needs a headset.</li>
+<li>Run once on a physical headset, a Quest 3, on 2026-12-25: one person, with controllers, at about 118 of 120 frames a second. The fist controls and the new tracked hands have so far run only in the emulated headset, as has anything with a second person or a full room; section 11 lists the checks.</li>
 <li>Avatars were looked at only in a desktop browser on software graphics (the browser tests' screenshots), never in a headset. A figure is 3 draw calls (body, outline and face) at any distance and 2 as simple shapes, plus its name plate: about 128 for 32 people. The mirror draws the scene a second time near it. Neither has been measured on a headset.</li>
 <li>No voice or text chat.</li>
 <li>A person has <code>TURN_SECONDS</code> (default 45) per decision, then a bot plays it and they get a strike (section 4). Removals and the bench are kept on the room member, so leaving the room and joining again escapes the bench. A silent drop (no close from the browser) is noticed within 15 seconds.</li>
 <li>Rooms live in server memory and vanish when the server restarts.</li>
 <li>The music has not been listened to by a person.</li>
 <li>Bots are basic. Each bot move comes 1.5 s after the last change, and 3 s after a finished trick, so players can follow every bot card; <code>BOT_DELAY_MS</code> (0 to 10000) sets the gap (the trick pause is twice it), and 0 makes bots instant. Each room has three walker bots for the demo; <code>WALKERS</code> (0 to 3) sets how many, and the browser tests run with none except the bots and party tests.</li>
+<li>For a private game behind a locked link, <code>ONE_ROOM=1</code> puts everybody in one room, so nobody needs a room code: the entry screen shows only <strong>Join the table</strong> and hides the code box. It is off by default. Never set it on a public server: strangers would land in the same room, and anybody there can take over a player by giving that player's name.</li>
+<li>A dropped person keeps their seat for <code>SEAT_HOLD_SECONDS</code> (default 60, 0 to 1800), then a bot has it for the rest of the game. A longer hold suits a private game among friends.</li>
+<li>The server's output has a line for each refused request or connection: the time and the reason, never a name, code, card or address. It writes at most 60 a minute.</li>
 <li>No review yet by a different AI provider.</li>
-<li>Last run on 2026-12-24, on software graphics: <code>npm run typecheck</code> clean, <code>npm test</code> 853 of 853 passed, <code>npm run test:e2e</code> 55 of 55 passed (once). Nothing here ran on a real headset. The suite descriptions above come from the test names.</li>
+<li>Last run on 2026-12-25, on software graphics: <code>npm run typecheck</code> clean, <code>npm test</code> 858 of 858 passed, and all 56 browser tests passed, in two runs: 44 in the first, and in the second the 12 that had failed because the emulator's file was not found from another folder or a screenshot could not be taken. The suite descriptions above come from the test names.</li>
 </ul>
 
 <h2 id="headset">11. Checks to do in a real headset</h2>
-<p>No physical headset was used to build or test this app. The browser tests drive an emulated headset (the iwer WebXR emulator in <code>node_modules</code>: a Meta Quest 3 with two Touch Plus controllers, or tracked hands). They show what the code does with each button, stick and pose, read back from the server and from the app's own test hooks. They cannot show how any of it feels. A person with a headset should do the steps below with both controllers, in order, and note the number of any step that does not do what it says.</p>
+<p>The browser tests drive an emulated headset (the iwer WebXR emulator in <code>node_modules</code>: a Meta Quest 3 with two Touch Plus controllers, or tracked hands). They show what the code does with each button, stick and pose, read back from the server and from the app's own test hooks. They cannot show how any of it feels. A person with a headset should do the steps below with both controllers, in order, and note the number of any step that does not do what it says.</p>
 <p>Before you start: join a room on the headset (section 2, "Headset on the same network") and press Enter VR. Keep the default settings: Walk and teleport, snap turn, vignette, jumping, vibration and sound effects on, right hand as main hand.</p>
 
 <h3>Cards</h3>
@@ -411,11 +428,15 @@ npm run test:e2e           # builds first, then runs Playwright</code></pre>
 <ol start="30">
 <li>Put the controllers down and hold up your hands. Point at the Menu button beside you and pinch, with the left hand and then the right. <em>The menu opens and closes; a pinch on a setting changes it.</em></li>
 <li>At a table, pinch a card in your hand with your fingertips on it and move. <em>The card follows the pinching hand; let go over a drop zone, it is placed; elsewhere, it goes back. There is no buzz.</em></li>
+<li>Turn your hands over and move every finger. <em>Each hand moves as yours does, with no gap at a joint or the wrist.</em></li>
+<li>Close your left hand and push the fist forward, then right out, then open it. <em>You walk, then run, then stop.</em> Rest both hands loosely for a while. <em>You do not move.</em></li>
+<li>Close your right hand and push the fist to the side. <em>One snap turn for each push.</em> Push it forward over open floor and open it. <em>You land on the ring.</em> Lift the fist quickly. <em>You jump once.</em></li>
+<li>Slide your right thumb left and right along your index finger. <em>You turn; if nothing happens, this headset does not report thumb swipes.</em></li>
 </ol>
 
 <h3>Looks, gestures and the mirror</h3>
 <p>These need a second person in the room, on a desktop or another headset, to watch.</p>
-<ol start="32">
+<ol start="36">
 <li>Standing, press the Menu button on the left controller, then Your look. Using only the right hand, step through a field with Next and Previous, change tab, and press Save. <em>The panel is at arm's length below eye level, every button is easy to hit, and the other person sees the new look at once.</em> Do it again with only the left hand.</li>
 <li>Seated at a table, open Your look. <em>Every row of the panel, Save included, is in front of the table's edge and none is hidden in the table.</em> Press Menu and Your look again while editing. <em>Your changes are still there.</em></li>
 <li>Press Menu, Gestures, then each of the seven. <em>The other person sees each one play, and the buttons wait about 2 seconds between gestures.</em></li>
@@ -425,7 +446,7 @@ npm run test:e2e           # builds first, then runs Playwright</code></pre>
 </ol>
 
 <h3>The backyard, seats and themes</h3>
-<ol start="38">
+<ol start="42">
 <li>Press the Menu button on the left controller. <em>The VR menu opens; X does not open it.</em> If the headset's browser keeps that button for itself, the Menu button beside you opens it.</li>
 <li>Look over the whole yard from the back door, then stand by the picnic table. <em>The picture stays smooth.</em> Note any drop in frame rate.</li>
 <li>Take a bag from the stand with the grip, swing and let go. <em>It leaves the hand the way you swung, and a natural swing reaches the far board.</em></li>
@@ -436,7 +457,7 @@ npm run test:e2e           # builds first, then runs Playwright</code></pre>
 </ol>
 
 <h3>What the automated tests already cover</h3>
-<p>In an emulated headset (<code>tests/e2e/xr.e2e.ts</code>, <code>xr-hands.e2e.ts</code>, <code>xr-move.e2e.ts</code>), each move checked against what the server says and what each hand holds:</p>
+<p>In an emulated headset (<code>tests/e2e/xr.e2e.ts</code>, <code>xr-hands.e2e.ts</code>, <code>xr-move.e2e.ts</code>, <code>xr-bare-hands.e2e.ts</code>), each move checked against what the server says and what each hand holds:</p>
 <ul>
 <li>Grabbing with the left grip and with the right, and placing on the felt (Spades) and the discard pile (Tonk). The card does not jump when taken, stays within a millimetre of the hand while held, and turns with the hand in the same frame during a snap turn.</li>
 <li>A far grab with each trigger: the card comes to 25 to 35 cm from the grip and is played on release.</li>
@@ -448,6 +469,7 @@ npm run test:e2e           # builds first, then runs Playwright</code></pre>
 <li>Walking (about 1.8 m/s, no jumps in position), running (about 3.2 m/s) and stopping; the body stopping against the bench at the head's place after a real step; a jump onto the bench that stays at 0.45 m and peaks between 0.8 and 0.9 m; walking off it to the floor.</li>
 <li>Teleport aimed by the turn stick and landing on the mark; a wall refusing; the quarter-second pause before the next aim; B ending an aim; Teleport only making the move stick aim and stopping walking; jumping off; vibration off; a seat where no movement control moves the player while turning and recentring still work.</li>
 <li>Pressing with either hand: the ready, start and bid tokens by either trigger; the VR menu opened and closed by either trigger and by the Menu button, and its Move, Jumping and Vibration buttons by either trigger; with tracked hands in place of the controllers, the menu and its Turn button by either hand's pinch.</li>
+<li>With tracked hands: a still fist moves nothing; the off fist walks, runs and stops; the main fist turns once for each push, teleports and jumps; a thumb swipe turns; a fist pointed at the Menu button presses nothing, and a pinch opens it.</li>
 </ul>
 
 <h3>What only a headset can show</h3>

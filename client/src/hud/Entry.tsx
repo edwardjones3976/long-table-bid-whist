@@ -10,7 +10,10 @@ import "./entry.css";
 
 const NAME_KEY = "mansion.name";
 
-function savedName(): string {
+/** A link can carry the name (?name=Ann), so nobody has to type in a headset; otherwise the one from the last visit. */
+function startingName(): string {
+  const given = (new URLSearchParams(location.search).get("name") ?? "").replace(/\p{Cc}/gu, "").trim();
+  if (given) return [...given].slice(0, MAX_NAME_LENGTH).join("").trim();
   try {
     return localStorage.getItem(NAME_KEY)?.slice(0, MAX_NAME_LENGTH) ?? "";
   } catch {
@@ -23,41 +26,51 @@ export function cleanCode(text: string): string {
   return [...text.toUpperCase()].filter((ch) => ROOM_CODE_ALPHABET.includes(ch)).join("").slice(0, ROOM_CODE_LENGTH);
 }
 
-/** The first screen: say who you are, then host a new room or join one by its code. */
+/** The first screen: say who you are, then host a new room or join one by its code. A server with one room needs no code. */
 export function Entry() {
   const error = useStore((state) => state.lastError);
+  const oneRoom = useStore((state) => state.oneRoom);
   const theme = useLocal((state) => state.theme);
   const still = useLocal((state) => state.comfort.reducedMotion);
   const look = useMyLook();
-  const [name, setName] = useState(savedName);
+  const [name, setName] = useState(startingName);
   // An invite link carries ?room=CODE.
-  const [invited] = useState(() => cleanCode(new URLSearchParams(location.search).get("room") ?? ""));
-  const [code, setCode] = useState(invited);
+  const [linked] = useState(() => cleanCode(new URLSearchParams(location.search).get("room") ?? ""));
+  const invited = oneRoom ? "" : linked;
+  const [code, setCode] = useState(linked);
   const [busy, setBusy] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
+  // The name somebody in the room has already, which may well be me on another screen.
+  const [taken, setTaken] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const lookButton = useRef<HTMLButtonElement>(null);
 
-  async function enter(event: { preventDefault(): void }, how: "create" | "join") {
+  async function enter(event: { preventDefault(): void }, how: "create" | "join", mine = false) {
     event.preventDefault();
     const who = name.trim();
     if (!who) return setHint("Type your name first.");
     if (how === "join" && !code) return setHint("Type the room code first.");
     setHint(null);
+    setTaken(null);
     try {
       localStorage.setItem(NAME_KEY, who);
     } catch {
       // Private browsing: the name is simply not remembered.
     }
     setBusy(true);
-    await (how === "create" ? net.createRoom(who) : net.joinRoom(code, who));
+    const reply = await (how === "create" ? net.createRoom(who, mine) : net.joinRoom(code, who));
     setBusy(false);
+    if (oneRoom && reply?.ok === false && reply.error === "name-taken") {
+      setTaken(who);
+      // The question says it better than the server's sentence, which would come up once another name is typed.
+      net.clearError();
+    }
   }
 
   const host = (
     <section key="host" className="way" aria-labelledby="way-host">
-      <h2 id="way-host">Host a room</h2>
-      <p>Start a new room, then share its code or invite link from the Menu.</p>
+      <h2 id="way-host">{oneRoom ? "Play together" : "Host a room"}</h2>
+      <p>{oneRoom ? "Everybody with this link lands in the same room. No code needed." : "Start a new room, then share its code or invite link from the Menu."}</p>
       <button
         type="button"
         className={invited ? undefined : "primary"}
@@ -65,7 +78,7 @@ export function Entry() {
         disabled={busy}
         onClick={(event) => void enter(event, "create")}
       >
-        Create a room
+        {oneRoom ? "Join the table" : "Create a room"}
       </button>
     </section>
   );
@@ -125,7 +138,7 @@ export function Entry() {
             </p>
           )}
 
-          <form onSubmit={(event) => void enter(event, code ? "join" : "create")}>
+          <form onSubmit={(event) => void enter(event, code && !oneRoom ? "join" : "create")}>
             <label htmlFor="entry-name">Your name</label>
             <input
               id="entry-name"
@@ -134,7 +147,12 @@ export function Entry() {
               maxLength={MAX_NAME_LENGTH}
               autoComplete="nickname"
               autoFocus
-              onChange={(event) => setName(event.target.value)}
+              // So the question that may come back is about the name in the field.
+              readOnly={busy}
+              onChange={(event) => {
+                setName(event.target.value);
+                setTaken(null);
+              }}
             />
             <div className="look-step">
               {/* Gone while the editor is open, so only one preview draws at a time. */}
@@ -146,16 +164,25 @@ export function Entry() {
             </div>
             <div className="ways">
               {/* Invited: joining comes first, in reading and keyboard order too. */}
-              {invited ? [join, host] : [host, join]}
+              {oneRoom ? host : invited ? [join, host] : [host, join]}
             </div>
             {/* Enter in a field submits the form: join when a code is typed, otherwise create. */}
             <button type="submit" hidden />
           </form>
 
-          {(hint ?? error) && (
-            <p className="error" role="alert" data-testid="entry-error">
-              {hint ?? error}
-            </p>
+          {taken ? (
+            <div className="error" role="alert" data-testid="entry-taken">
+              <p>{taken} is already in the game. Is that you? Then carry on here with the same seat and cards, and the other screen stops. If not, type another name.</p>
+              <button type="button" className="primary" data-testid="entry-mine" disabled={busy} onClick={(event) => void enter(event, "create", true)}>
+                That's me, carry on here
+              </button>
+            </div>
+          ) : (
+            (hint ?? error) && (
+              <p className="error" role="alert" data-testid="entry-error">
+                {hint ?? error}
+              </p>
+            )
           )}
 
           <footer className="door-foot">

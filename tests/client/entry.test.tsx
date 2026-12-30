@@ -4,6 +4,7 @@ import { cleanCode, Entry } from "../../client/src/hud/Entry";
 import { net } from "../../client/src/net/store";
 import { Hud } from "../../client/src/hud/Hud";
 import { local } from "../../client/src/state/local";
+import { MAX_NAME_LENGTH } from "../../shared/protocol";
 
 afterEach(() => {
   cleanup();
@@ -54,6 +55,52 @@ describe("entry screen", () => {
     expect(screen.getByRole("button", { name: "Create a room" }).className).toBe("");
   });
 
+  it("asks for no code when the server has one room, even on an old invite link", () => {
+    history.replaceState(null, "", "/?room=wxyz2345&name=Ann");
+    const state = vi.spyOn(net, "getState").mockReturnValue({ ...net.getState(), oneRoom: true });
+    const create = vi.spyOn(net, "createRoom").mockResolvedValue(undefined as never);
+    render(<Entry />);
+    expect(screen.queryByTestId("entry-invite")).toBeNull();
+    expect(screen.queryByLabelText("Room code from a friend")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create a room" })).toBeNull();
+    const button = screen.getByRole("button", { name: "Join the table" });
+    expect(button.className).toBe("primary");
+    // Enter in the name field does the same as the button.
+    fireEvent.submit(screen.getByLabelText("Your name"));
+    expect(create).toHaveBeenCalledWith("Ann", false);
+    create.mockRestore();
+    state.mockRestore();
+  });
+
+  it("asks whether the player with my name is me, and carries on as them only when I say so", async () => {
+    const state = vi.spyOn(net, "getState").mockReturnValue({ ...net.getState(), oneRoom: true });
+    const create = vi.spyOn(net, "createRoom").mockResolvedValue({ ok: false, error: "name-taken", message: "Taken" });
+    render(<Entry />);
+    const name = screen.getByLabelText("Your name");
+    fireEvent.change(name, { target: { value: "Ann" } });
+    fireEvent.click(screen.getByRole("button", { name: "Join the table" }));
+    const mine = await screen.findByRole("button", { name: "That's me, carry on here" });
+    expect(screen.getByRole("alert").textContent).toContain("Ann is already in the game");
+    expect(create).toHaveBeenLastCalledWith("Ann", false);
+    // Another name is another person: the question goes.
+    fireEvent.change(name, { target: { value: "Bea" } });
+    expect(screen.queryByTestId("entry-mine")).toBeNull();
+    fireEvent.change(name, { target: { value: "Ann" } });
+    fireEvent.click(screen.getByRole("button", { name: "Join the table" }));
+    fireEvent.click(await screen.findByTestId("entry-mine"));
+    expect(create).toHaveBeenLastCalledWith("Ann", true);
+    expect(mine).toBeTruthy();
+    await screen.findByTestId("entry-mine");
+    create.mockRestore();
+    state.mockRestore();
+  });
+
+  it("takes the name from the link, trimmed and no longer than a name may be", () => {
+    history.replaceState(null, "", `/?name=${encodeURIComponent("  \n" + "x".repeat(100))}`);
+    render(<Entry />);
+    expect((screen.getByLabelText("Your name") as HTMLInputElement).value).toBe("x".repeat(MAX_NAME_LENGTH));
+  });
+
   it("remembers the name from the last visit", () => {
     const saved = new Map([["mansion.name", "Bea"]]);
     vi.stubGlobal("localStorage", { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => saved.set(key, value) });
@@ -64,7 +111,7 @@ describe("entry screen", () => {
     const create = vi.spyOn(net, "createRoom").mockResolvedValue(undefined as never);
     fireEvent.change(field, { target: { value: "Cy" } });
     fireEvent.click(screen.getByRole("button", { name: "Create a room" }));
-    expect(create).toHaveBeenCalledWith("Cy");
+    expect(create).toHaveBeenCalledWith("Cy", false);
     expect(saved.get("mansion.name")).toBe("Cy");
     create.mockRestore();
     vi.unstubAllGlobals();

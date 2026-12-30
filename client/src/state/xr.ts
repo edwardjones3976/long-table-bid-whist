@@ -11,6 +11,7 @@
  * a-button and b-button on the right, x-button and y-button on the left.
  */
 import { createXRStore } from "@react-three/xr";
+import { fists } from "../controls/fist";
 import { GRAB_RADIUS } from "../tableui/carry";
 import { local } from "./local";
 
@@ -23,6 +24,12 @@ const cursorModel = { size: 0.04, opacity: (pointer: { getPointerCapture(): unkn
 
 // A slow, deliberate trigger pull or pinch is still a press: the library's default ignores one held over 0.3 s.
 const press = { clickThresholdMs: 2000, cursorModel };
+
+/** A fist that moves me about often reads as a pinch too, so it finds nothing to press; what the hand already holds stays held. */
+const trackedHand = (hand: "left" | "right") => {
+  const filter = (): boolean => fists[hand].held === 0;
+  return { model: false, rayPointer: { ...press, minDistance: 0.08, filter }, grabPointer: { ...press, filter }, touchPointer: false } as const;
+};
 
 export const xrStore = createXRStore({
   // The HUD's "Enter VR" button is the only way in.
@@ -41,7 +48,7 @@ export const xrStore = createXRStore({
   // A tracked hand: the same two at the index fingertip, both pressed by a pinch (its sphere is the library's 0.07 m).
   // The library's fingertip "touch" pointer is off: it presses only within 0.03 m, where the grab sphere has always
   // taken over, so it could never fire, and a pinch does the pressing.
-  hand: { model: false, rayPointer: { ...press, minDistance: 0.08 }, grabPointer: press, touchPointer: false },
+  hand: { left: trackedHand("left"), right: trackedHand("right") },
   // A seated card room needs none of these, and asking for them prompts for room-scan permission.
   anchors: false,
   meshDetection: false,
@@ -49,6 +56,15 @@ export const xrStore = createXRStore({
   hitTest: false,
   domOverlay: false,
   layers: false,
+});
+
+// The library adds a controller once its layout has loaded, even one that was swapped for a tracked hand meanwhile, and
+// then never takes it away: a ghost whose stick, always at rest, would keep the hand from moving me about.
+xrStore.subscribe(({ session, inputSourceStates }, before) => {
+  if (!session || inputSourceStates === before.inputSourceStates) return;
+  const live = Array.from(session.inputSources);
+  const real = inputSourceStates.filter((source) => before.inputSourceStates.includes(source) || live.includes(source.inputSource));
+  if (real.length < inputSourceStates.length) xrStore.setState({ inputSourceStates: real });
 });
 
 xrStore.subscribe((state) => {

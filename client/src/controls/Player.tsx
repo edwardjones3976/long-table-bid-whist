@@ -1,6 +1,6 @@
 /**
  * The player's body: owns the desktop camera and the XR origin, and moves them
- * from keyboard, mouse, gamepad or VR controllers. The maths is in motion.ts;
+ * from keyboard, mouse, gamepad, VR controllers or bare hands (fist.ts). The maths is in motion.ts;
  * what is solid, what can be stood on and where the water is come from world/ground.ts.
  *
  * One rig pose drives both views. Outside VR the camera sits on the rig; in VR
@@ -18,6 +18,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   BoxGeometry,
   CircleGeometry,
+  DoubleSide,
   Group,
   InstancedMesh,
   Matrix4,
@@ -36,13 +37,15 @@ import type { Pose } from "../../../shared/protocol";
 import { lookDraft } from "../avatar/draft";
 import { bodyYaw, poseToSend, type Tracked } from "../avatar/pose";
 import { local } from "../state/local";
+import { carries } from "../tableui/carry";
 import { makeTextTexture, releaseTexture, textAspect } from "../ui/text";
 import { seatEye, sitSpotAt, type SitSpot } from "../world/chairs";
 import { ground, STEP_UP } from "../world/ground";
 import { EYE_HEIGHT_STANDING, spawn } from "../world/layout";
 import { activateAt, isInteractiveAt } from "./activate";
 import { cue } from "./feedback";
-import { aimSpace, ControllerHints, handSpace, Hands, noRaycast } from "./Hands";
+import { fists, fistStep, FULL, THUMB } from "./fist";
+import { aimSpace, closedHands, ControllerHints, handSpace, Hands, noRaycast } from "./Hands";
 import { attachDesktop, desk, pollGamepad, spinOrTurn } from "./input";
 import {
   aimStep,
@@ -126,8 +129,15 @@ export const CONTROLS_HELP: { device: string; action: string; input: string }[] 
   { device: "VR controllers", action: "Seated at a table: turn only (no walking, running, jumping or teleporting)", input: "Main-hand stick left / right" },
   { device: "VR controllers", action: "Recentre the seated view", input: "Click either stick" },
   { device: "VR controllers", action: "Swap hands", input: "VR menu or Settings: main hand" },
-  { device: "VR hands", action: "Point and press buttons and chairs (no walking)", input: "Point, pinch to press" },
-  { device: "VR hands", action: "Sit on a chair, and stand up again", input: "Point at its pin, or its Stand up sign, and pinch" },
+  { device: "VR hands", action: "Press buttons, take a card or a thing you touch", input: "Point and pinch; hold the pinch to carry, open your fingers to place" },
+  { device: "VR hands", action: "Walk (movement mode: Walk and teleport)", input: "Close your off hand (the left one unless you swapped hands) and push the fist the way you want to go; open it to stop" },
+  { device: "VR hands", action: "Run", input: "Push that fist right out, past its ring; pull it back to stop" },
+  { device: "VR hands", action: "Turn", input: "Close your main hand and push the fist left / right, or swipe your thumb left / right along your index finger" },
+  { device: "VR hands", action: "Teleport", input: "Push your main fist forward to aim, open it to go; or swipe your thumb forward to aim, tap it to go, swipe back to cancel" },
+  { device: "VR hands", action: "Teleport (movement mode: Teleport only)", input: "Either fist forward to aim, open it to go" },
+  { device: "VR hands", action: "Jump", input: "Close your main hand and lift the fist quickly" },
+  { device: "VR hands", action: "Swim in the deep end of the pool", input: "Pull your hands back through the water, one or both" },
+  { device: "VR hands", action: "Sit on a chair, and stand up again", input: "Point at its pin, or its Stand up sign, and pinch; or push your walking fist to stand up" },
   { device: "VR hands", action: "Open or close the VR menu", input: "Point at the Menu button beside you and pinch" },
   { device: "VR controllers", action: "Bag toss", input: "Grip or trigger on the bags, swing, let go" },
   { device: "Keyboard and mouse", action: "Bag toss", input: "Click the bags, hold the button for power, let go; a short click throws just far enough" },
@@ -166,6 +176,8 @@ const STAND_PUSH = 0.5;
 const STRONG_PULL = 0.4;
 const STROKE_REST = 0.6;
 const HAND_NAMES = ["left", "right"] as const;
+/** Seconds after a hand closes in which its thumb is still settling. */
+const THUMB_REST = 0.5;
 
 /** Whether a walker could stand at (x, z) on ground level: where a seat is left, a test puts the player, or a trapped body is freed to. */
 const free: Walkable = (x, z) => standing(ground, x, z) !== null;
@@ -199,6 +211,17 @@ function makeProps() {
   const wordMaterial = new MeshBasicMaterial({ map: words.Blocked, depthTest: false, transparent: true });
   const word = new Mesh(wordGeometry, wordMaterial);
   word.renderOrder = 997;
+
+  // Where each fist is centred, as wide as the push that is full speed; in the XR origin, as the hands are.
+  const centreGeometry = new RingGeometry(FULL - 0.006, FULL, 40).rotateX(-Math.PI / 2);
+  const dotGeometry = new SphereGeometry(0.008, 10, 8);
+  const centreMaterial = new MeshBasicMaterial({ color: "#ffffff", side: DoubleSide });
+  const centres = { left: new Group(), right: new Group() };
+  for (const centre of Object.values(centres)) {
+    centre.add(new Mesh(centreGeometry, centreMaterial), new Mesh(dotGeometry, centreMaterial));
+    centre.traverse((object) => (object.raycast = noRaycast));
+    centre.visible = false;
+  }
 
   // Drawn over everything, with a dark rim so it shows on light and dark surfaces alike.
   const reticleGeometry = new RingGeometry(0.003, 0.0045, 24);
@@ -234,11 +257,11 @@ function makeProps() {
   const dispose = () => {
     face.removeFromParent();
     arc.dispose();
-    for (const item of [flat, refused, arcMaterial, arcGeometry, ringGeometry, barGeometry, wordGeometry, wordMaterial, reticleGeometry, rimGeometry]) item.dispose();
+    for (const item of [flat, refused, arcMaterial, arcGeometry, ringGeometry, barGeometry, wordGeometry, wordMaterial, reticleGeometry, rimGeometry, centreGeometry, dotGeometry, centreMaterial]) item.dispose();
     for (const item of [reticleMaterial, rimMaterial, vignetteGeometry, vignetteMaterial, blinkGeometry, blinkMaterial]) item.dispose();
     for (const texture of Object.values(words)) releaseTexture(texture);
   };
-  return { scene, arc, arcMaterial, marker, ring, cross, word, wordMaterial, words, reticle, face, vignette, vignetteMaterial, blink, blinkMaterial, dispose };
+  return { scene, arc, arcMaterial, marker, ring, cross, word, wordMaterial, words, centres, reticle, face, vignette, vignetteMaterial, blink, blinkMaterial, dispose };
 }
 
 const makeRig = () => ({
@@ -263,8 +286,11 @@ const makeRig = () => ({
   input: { forward: 0, strafe: 0, turn: 0, run: false, ry: 0, jump: false, mayJump: false, strokes: false, pull: 0 } as BodyInput & { turn: number },
   turnStick: { armed: true },
   padStick: { armed: true },
-  /** Each VR stick: held forward to aim a teleport. */
+  /** Each VR stick or fist: held forward to aim a teleport. */
   pushed: { left: false, right: false },
+  /** Each tracked hand's thumb buttons last frame, one bit each, and the hand whose thumb began an aim. */
+  thumbs: { left: 0, right: 0 },
+  thumbAim: null as "left" | "right" | null,
   /** Which controls ask to aim this frame, and who holds the aim. */
   wants: { left: false, right: false, view: false },
   aim: makeAim(),
@@ -278,7 +304,7 @@ const makeRig = () => ({
   dark: 0,
   /** Seconds the landing ring still shows at the arrival point. */
   arrived: 0,
-  /** Running since a click of the VR walking stick. */
+  /** Running since a click of the VR walking stick, or a push of the walking fist right out. */
   run: false,
   /** Which VR controllers were there last frame: 1 for the left, 2 for the right. */
   controllers: 0,
@@ -384,6 +410,8 @@ export function Player({ children }: { children?: ReactNode }) {
   const setEvents = useThree((state) => state.setEvents);
   const left = useXRInputSourceState("controller", "left");
   const right = useXRInputSourceState("controller", "right");
+  const leftHand = useXRInputSourceState("hand", "left");
+  const rightHand = useXRInputSourceState("hand", "right");
   const originRef = useRef<Group>(null);
   const [hints, setHints] = useState(true);
   const s = useRef<Rig>(null!);
@@ -475,6 +503,21 @@ export function Player({ children }: { children?: ReactNode }) {
     }
     const sitting = rig.seat !== null;
 
+    // ---- bare hands ----
+    const bare = { left: leftHand, right: rightHand };
+    const sources = { left: (left ?? leftHand)?.inputSource, right: (right ?? rightHand)?.inputSource };
+    /** At a card table hands are for the cards alone. */
+    const roams = presenting && !(sitting && !rig.chair);
+    for (const name of HAND_NAMES) {
+      const space = handSpace[name];
+      if (space) handAt.setFromMatrixPosition(space.matrix);
+      // Under water a hand strokes instead, closed or not.
+      const strokes = body.floating && rig.y + handAt.y < (ground.water(body.x, body.z) ?? -Infinity);
+      const fist = fistStep(fists[name], roams && closedHands[name] && !strokes && !carries.inHand(name), handAt, rig.head.ry, dt);
+      props.centres[name].visible = fist.on;
+      props.centres[name].position.copy(fist.at);
+    }
+
     // ---- what the controls ask for ----
     let snap = desk.snap;
     desk.snap = 0;
@@ -486,9 +529,11 @@ export function Player({ children }: { children?: ReactNode }) {
       const off = main === "right" ? "left" : "right";
       const move = hands[off]?.gamepad["xr-standard-thumbstick"];
       const turn = hands[main]?.gamepad["xr-standard-thumbstick"];
-      const moveX = move?.xAxis ?? 0;
-      const moveY = move?.yAxis ?? 0;
-      const turnX = turn?.xAxis ?? 0;
+      // A hand without a controller steers with its fist; one that is open or missing is a stick at rest.
+      const moveX = hands[off] ? (move?.xAxis ?? 0) : fists[off].x;
+      const moveY = hands[off] ? (move?.yAxis ?? 0) : fists[off].y;
+      const turnX = hands[main] ? (turn?.xAxis ?? 0) : fists[main].x;
+      const turnY = hands[main] ? (turn?.yAxis ?? 0) : fists[main].y;
       const moveClick = move?.state === "pressed";
       const turnClick = turn?.state === "pressed";
       // Each stick has one job at a time, and neither ever does the other's.
@@ -497,16 +542,16 @@ export function Player({ children }: { children?: ReactNode }) {
       input.forward = walks ? -deadZone(moveY) : 0;
       input.strafe = walks ? deadZone(moveX) : 0;
       // A controller that goes away (asleep, out of battery) takes a run with it, whichever hand it was.
-      const present = (left ? 1 : 0) | (right ? 2 : 0);
+      const present = (sources.left ? 1 : 0) | (sources.right ? 2 : 0);
       if (rig.controllers & ~present) rig.run = false;
       rig.controllers = present;
-      rig.run = runLatch(rig.run, moveClick && !rig.moveClick, input.forward !== 0 || input.strafe !== 0);
+      rig.run = runLatch(rig.run, (moveClick && !rig.moveClick) || (!hands[off] && fists[off].far), input.forward !== 0 || input.strafe !== 0);
       input.run = rig.run;
       rig.pushed[off] = !walks && stickAim(rig.pushed[off], moveX, moveY);
       // Where the stick aims, only a push far enough to aim gets up: a lighter one would leave the rest of it to start a teleport.
       walking = walks ? Math.hypot(moveX, moveY) > STAND_PUSH : rig.pushed[off];
       // The main-hand stick turns left and right, and pushed forward it aims; while it aims it does not turn.
-      rig.pushed[main] = stickAim(rig.pushed[main], turnX, turn?.yAxis ?? 0);
+      rig.pushed[main] = stickAim(rig.pushed[main], turnX, turnY);
       // While the VR look panel is open it turns the preview figure instead (avatar/VrLook.tsx).
       const turnBy = spinOrTurn(rig.pushed[main] ? 0 : turnX, lookDraft.get() !== null);
       input.turn = comfort.snapTurn ? 0 : deadZone(turnBy);
@@ -516,7 +561,23 @@ export function Player({ children }: { children?: ReactNode }) {
       wants.view = false;
       // Jump is the main hand's lower face button, so a left-handed player's thumb is not taken off the walking stick.
       // B, Y and the Menu button stay where they are.
-      input.jump = (main === "right" ? right?.gamepad["a-button"] : left?.gamepad["x-button"])?.state === "pressed";
+      input.jump = (main === "right" ? right?.gamepad["a-button"] : left?.gamepad["x-button"])?.state === "pressed" || (!hands[main] && fists[main].lift);
+
+      for (const name of HAND_NAMES) {
+        const buttons = bare[name]?.inputSource.gamepad?.buttons;
+        const down = Object.values(THUMB).reduce((bits, button) => bits | (buttons?.[button]?.pressed ? 1 << button : 0), 0);
+        const fresh = down & ~rig.thumbs[name];
+        rig.thumbs[name] = down;
+        // A thumb closing over a fist, or resting on one that is being pushed, asks for nothing.
+        const { held, x, y } = fists[name];
+        if (!roams || carries.inHand(name) || x || y || (held > 0 && held < THUMB_REST)) continue;
+        if (fresh & (1 << THUMB.left) && !lookDraft.get()) snap -= 1;
+        if (fresh & (1 << THUMB.right) && !lookDraft.get()) snap += 1;
+        if (fresh & (1 << THUMB.forward) && !sitting) rig.thumbAim = name;
+        if (rig.thumbAim && fresh & (1 << THUMB.tap)) rig.thumbAim = null;
+        if (rig.thumbAim && fresh & (1 << THUMB.back)) desk.cancel = true;
+      }
+      if (rig.thumbAim) wants[rig.thumbAim] = true;
 
       if (sitting && (moveClick || turnClick) && !rig.stickClick) desk.recentre = true;
       rig.moveClick = moveClick;
@@ -603,17 +664,19 @@ export function Player({ children }: { children?: ReactNode }) {
 
     // ---- the teleport aim ----
     const holder = rig.aim.source;
-    const aimer = holder === "left" ? left : holder === "right" ? right : undefined;
-    // B, Esc, losing the window, sitting down, a session starting or ending, or the aiming controller going away: no teleport.
+    // A bare hand that the headset loses sight of is gone, or losing it would look like opening it.
+    const aimer = holder === null || holder === "view" || (!{ left, right }[holder] && !aimSpace[holder]?.visible) ? undefined : sources[holder];
+    // B, Esc, losing the window, sitting down, a session starting or ending, or the aiming hand going away: no teleport.
     const dropped = desk.cancel || changed || sitting || (holder !== null && holder !== "view" && !aimer);
+    if (dropped) rig.thumbAim = null;
     const letGo = aimStep(rig.aim, wants, !sitting && !rig.going && (body.grounded || body.floating), dropped, dt);
     if (desk.cancel) {
       desk.cancel = false;
       body.jumpEarly = 0;
     }
     if (letGo) {
-      if (rig.aimValid) rig.going = { x: rig.aimX, y: rig.aimY, z: rig.aimZ, source: aimer?.inputSource };
-      else cue("refuse", aimer?.inputSource);
+      if (rig.aimValid) rig.going = { x: rig.aimX, y: rig.aimY, z: rig.aimZ, source: aimer };
+      else cue("refuse", aimer);
     }
     const aiming = rig.aim.source !== null;
 
@@ -655,7 +718,7 @@ export function Player({ children }: { children?: ReactNode }) {
         input.pull += pull;
         if (pull > PULL_MAX * STRONG_PULL && !rig.strokeRest) {
           rig.strokeRest = STROKE_REST;
-          cue("stroke", (name === "left" ? left : right)?.inputSource);
+          cue("stroke", sources[name]);
         }
       }
       const wasJumping = body.jumped;
@@ -667,7 +730,7 @@ export function Player({ children }: { children?: ReactNode }) {
       }
       rig.y = body.y;
       // The landing is felt in the hand whose button jumped.
-      if (body.jumped && !wasJumping) rig.jumper = presenting ? (comfort.dominantHand === "left" ? left : right)?.inputSource : undefined;
+      if (body.jumped && !wasJumping) rig.jumper = presenting ? sources[comfort.dominantHand] : undefined;
       if (event) {
         cue(event, rig.jumper);
         rig.jumper = undefined;
@@ -761,6 +824,8 @@ export function Player({ children }: { children?: ReactNode }) {
     <>
       <XROrigin ref={originRef}>
         <Hands />
+        <primitive object={props.centres.left} />
+        <primitive object={props.centres.right} />
         {hints && <ControllerHints />}
         {children}
       </XROrigin>

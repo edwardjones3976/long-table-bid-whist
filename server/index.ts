@@ -2,12 +2,12 @@
  * Socket.IO front for the room protocol in shared/protocol.ts. Binds each room
  * member to one live socket; the room and table rules live in rooms.ts.
  */
-import { createReadStream, stat } from "node:fs";
+import { createReadStream, readFile, stat } from "node:fs";
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
 import { extname, join, resolve, sep } from "node:path";
 import { Server, type Socket } from "socket.io";
 import type { Card } from "../shared/cards";
-import type { Joined } from "../shared/protocol";
+import { ONE_ROOM_META, type Joined } from "../shared/protocol";
 import { RuleError } from "./games/game";
 import { Refusal, Rooms } from "./rooms";
 
@@ -29,6 +29,10 @@ export interface GameServerOptions {
   benchMs?: number;
   /** Walker bots per room, up to WALKERS (the default). The browser tests set 0, so none walks through their pictures. */
   walkers?: number;
+  /** A private game: "Create a room" joins the room that is already there, so nobody needs a room code. */
+  oneRoom?: boolean;
+  /** Gets a line for each refused request or connection: the time and the reason, never a name, code, card or address. */
+  log?: (line: string) => void;
 }
 
 export interface GameServer {
@@ -43,11 +47,26 @@ function allowedOrigins(): string[] {
   return [...fromEnv, ...dev];
 }
 
+/** Refusals logged per minute, so a flood of them cannot fill the log. */
+const LOG_LINES = 60;
+
 /** `options` are for tests; none of them is reachable from any network message. */
 export function createGameServer(options: GameServerOptions = {}): GameServer {
   const { burst, perSecond } = options.rateLimit ?? { burst: 60, perSecond: 20 };
   const origins = allowedOrigins();
   const http = createServer();
+
+  let lines = 0;
+  let minute = 0;
+  /** `reason` is only ever text written in the server, nothing a visitor sent. */
+  function logRefusal(what: string, reason: string): void {
+    const now = Date.now();
+    if (now - minute >= 60_000) [minute, lines] = [now, 0];
+    lines += 1;
+    if (lines <= LOG_LINES) options.log?.(`${new Date(now).toISOString()} refused ${what}: ${reason}`);
+    else if (lines === LOG_LINES + 1) options.log?.(`${new Date(now).toISOString()} more refusals this minute are not logged`);
+  }
+
   const io = new Server(http, {
     maxHttpBufferSize: 16 * 1024,
     cors: { origin: origins },
@@ -64,7 +83,9 @@ export function createGameServer(options: GameServerOptions = {}): GameServer {
       } catch {
         // an unparseable Origin is refused
       }
-      done(null, origin === undefined || same || origins.includes(origin));
+      const allowed = origin === undefined || same || origins.includes(origin);
+      if (!allowed) logRefusal("connection", "the page is not from an allowed address");
+      done(null, allowed);
     },
   });
 
@@ -79,6 +100,7 @@ export function createGameServer(options: GameServerOptions = {}): GameServer {
     let tokens = burst;
     let refilled = Date.now();
     const me = (): string | undefined => socket.data.memberId;
+    socket.emit("mode", { oneRoom: options.oneRoom === true });
 
     /** Runs a handler, always answers the ack, and never lets one socket crash the server. */
     function on(event: string, handler: (payload: any) => object | void): void {
@@ -90,13 +112,23 @@ export function createGameServer(options: GameServerOptions = {}): GameServer {
         const now = Date.now();
         tokens = Math.min(burst, tokens + ((now - refilled) / 1000) * perSecond);
         refilled = now;
-        if (tokens < 1) return reply(no("rate-limited", "Too many requests; slow down"));
+        if (tokens < 1) {
+          logRefusal(event, "rate-limited, too many requests");
+          return reply(no("rate-limited", "Too many requests; slow down"));
+        }
         tokens -= 1;
         try {
           reply(handler(payload) ?? { ok: true });
         } catch (error) {
-          if (error instanceof Refusal) return reply(no(error.code, error.message));
-          if (error instanceof RuleError) return reply(no("illegal", error.message));
+          if (error instanceof Refusal) {
+            logRefusal(event, `${error.code}, ${error.message}`);
+            return reply(no(error.code, error.message));
+          }
+          if (error instanceof RuleError) {
+            // The rule's own words can tell what is in a hand, so they stay out of the log.
+            logRefusal(event, "illegal");
+            return reply(no("illegal", error.message));
+          }
           console.error(`${event} failed:`, error instanceof Error ? error.message : "unknown error");
           reply(no("internal", "Server error"));
         }
@@ -119,8 +151,8 @@ export function createGameServer(options: GameServerOptions = {}): GameServer {
       if (me() !== undefined) throw new Refusal("bad-request", "Leave your current room first");
     }
 
-    on("room:create", ({ name, look }) => (free(), bind(rooms.create(name, look))));
-    on("room:join", ({ code, name, look }) => (free(), bind(rooms.join(code, name, look))));
+    on("room:create", ({ name, look, token, mine }) => (free(), bind(rooms.create(name, look, options.oneRoom, { token, mine }))));
+    on("room:join", ({ code, name, look, token, mine }) => (free(), bind(rooms.join(code, name, look, { token, mine }, options.oneRoom))));
     on("room:resume", ({ token }) => {
       const joined = rooms.resume(token);
       if (me() !== joined.memberId) free();
@@ -181,7 +213,7 @@ const CONTENT_TYPES: Record<string, string> = {
  * not a file there gets index.html so client-side routes load. Add it after
  * createGameServer: Socket.IO answers its own paths and this leaves them alone.
  */
-export function serveStatic(root: string): (req: IncomingMessage, res: ServerResponse) => void {
+export function serveStatic(root: string, oneRoom = false): (req: IncomingMessage, res: ServerResponse) => void {
   const base = resolve(root);
   return (req, res) => {
     if (req.url?.startsWith("/socket.io/")) return;
@@ -196,13 +228,21 @@ export function serveStatic(root: string): (req: IncomingMessage, res: ServerRes
     if (file.includes("\0") || (file !== base && !file.startsWith(base + sep))) return void end(403);
     stat(file, (error, stats) => {
       const target = !error && stats.isFile() ? file : join(base, "index.html");
+      const headers = {
+        "Content-Type": CONTENT_TYPES[extname(target).toLowerCase()] ?? "application/octet-stream",
+        "X-Content-Type-Options": "nosniff",
+        // The link tool reads this to know whether the other player needs a room code.
+        ...(oneRoom && { "X-One-Room": "1" }),
+      };
+      if (oneRoom && extname(target).toLowerCase() === ".html") {
+        return readFile(target, "utf8", (failed, page) =>
+          failed ? end(404) : res.writeHead(200, headers).end(page.replace("<head>", `<head><meta name="${ONE_ROOM_META}">`)),
+        );
+      }
       const stream = createReadStream(target);
       stream.once("error", () => (res.headersSent ? res.destroy() : end(404)));
       stream.once("open", () => {
-        res.writeHead(200, {
-          "Content-Type": CONTENT_TYPES[extname(target).toLowerCase()] ?? "application/octet-stream",
-          "X-Content-Type-Options": "nosniff",
-        });
+        res.writeHead(200, headers);
         if (req.method === "HEAD") {
           stream.destroy();
           res.end();
